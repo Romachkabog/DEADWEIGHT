@@ -7,9 +7,34 @@ enum Phase { STANDING, FALLING, DOWN, RISING, RECOVERED }
 
 @export var opponent := false
 var high_target := false
+var low_target := false
+var guarding := false
+var shoulders := {}
+var windup := 0.0
+var strike_time := 0.0
+var release_time := -1.0
+var release_reach := 0.0
+var extension := 0.0
+var attacking := false
 var sparring := false
 var stagger := 0.0
+var shock := 0.0
 var hp := {}
+var capacity := {}
+var stamina := 100.0
+var regen_delay := 0.0
+var overheated: bool:
+	get:
+		return stamina < B.OVERHEAT
+
+const LINKS := {
+	&"ArmR": [&"ArmR", &"ForeR"],
+	&"ArmL": [&"ArmL", &"ForeL"],
+	&"LegR": [&"ThighR", &"ShinR", &"FootR"],
+	&"LegL": [&"ThighL", &"ShinL", &"FootL"],
+	&"Head": [&"Head"]
+}
+var zones := {}
 var disabled := false
 var phase := Phase.STANDING
 var phase_time := 0.0
@@ -103,37 +128,54 @@ func connect_parts(
 	motors.append(hinge)
 
 
-func build_waist(anchor: Vector3) -> void:
-	waist = Generic6DOFJoint3D.new()
-	waist.position = anchor
-	waist.node_a = pelvis.get_path()
-	waist.node_b = torso.get_path()
+func ball_drive(
+	a: RigidBody3D, b: RigidBody3D, anchor: Vector3, limits: Vector3
+) -> Generic6DOFJoint3D:
+	var joint := Generic6DOFJoint3D.new()
+	joint.position = anchor
+	joint.node_a = a.get_path()
+	joint.node_b = b.get_path()
 	for axis in ["x", "y", "z"]:
-		waist.set("angular_limit_%s/lower_angle" % axis, -0.6)
-		waist.set("angular_limit_%s/upper_angle" % axis, 0.6)
-		waist.set("angular_motor_%s/enabled" % axis, true)
-		waist.set("angular_drive_%s/torque_limit" % axis, B.WAIST_TORQUE)
-	add_child(waist)
+		joint.set("angular_limit_%s/lower_angle" % axis, -limits[axis])
+		joint.set("angular_limit_%s/upper_angle" % axis, limits[axis])
+		joint.set("angular_motor_%s/enabled" % axis, true)
+		joint.set("angular_drive_%s/torque_limit" % axis, B.WAIST_TORQUE)
+	add_child(joint)
+	return joint
+
+
+func servo(joint: Generic6DOFJoint3D, relative: Basis, target: Basis, gain: float) -> void:
+	var error := (target * relative.inverse()).get_rotation_quaternion()
+	var command := -2.0 * gain * Vector3(error.x, error.y, error.z) * signf(error.w)
+	joint.set("angular_motor_x/target_velocity", command.x)
+	joint.set("angular_motor_y/target_velocity", command.y)
+	joint.set("angular_motor_z/target_velocity", command.z)
 
 
 func drive_waist(reach: float) -> void:
 	var target := Basis.from_euler(
 		Vector3(
 			clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN),
-			B.TWIST * reach,
+			(-0.19 if low_target else B.TWIST) * reach - 0.105 * windup,
 			targets["Torso"]
 		)
 	)
-	var rotation_error := (target * torso.basis.inverse() * pelvis.basis).get_rotation_quaternion()
-	var command := (
-		-2.0
-		* B.DRIVE_GAIN
-		* Vector3(rotation_error.x, rotation_error.y, rotation_error.z)
-		* signf(rotation_error.w)
+	servo(
+		waist,
+		pelvis.basis.inverse() * torso.basis,
+		target,
+		B.DRIVE_GAIN * (B.HOT_RATE if overheated else 1.0)
 	)
-	waist.set("angular_motor_x/target_velocity", command.x)
-	waist.set("angular_motor_y/target_velocity", command.y)
-	waist.set("angular_motor_z/target_velocity", command.z)
+	for side in shoulders:
+		var arm: RigidBody3D = get_node("Arm" + side)
+		var across := (0.59 if side == "R" else -0.59) if guarding else 0.0
+		var goal := Basis.from_euler(Vector3(0, across, targets["Arm" + side] - targets["Torso"]))
+		servo(
+			shoulders[side],
+			torso.basis.inverse() * arm.basis,
+			goal,
+			B.DRIVE_GAIN * drive_rate(arm.name)
+		)
 
 
 func down(angle: float, length: float) -> Vector3:
@@ -143,7 +185,7 @@ func down(angle: float, length: float) -> Vector3:
 func build_side(side: String, sign_z: float) -> void:
 	var arm_mass := B.ARM_HEAVY if heavy else B.ARM_MEDIUM
 	var leg_mass := B.LEG_LIGHT if heavy else B.LEG_MEDIUM
-	var width := 0.27 if heavy else 0.2
+	var width := 0.25 if heavy else 0.2
 	var depth := 0.16 if heavy else 0.22
 	var shoulder := torso.position + Vector3(0, 0.18, sign_z * 0.48)
 	var elbow := shoulder + down(targets["Arm" + side], 0.42)
@@ -160,14 +202,18 @@ func build_side(side: String, sign_z: float) -> void:
 	fore.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	var glove := CollisionShape3D.new()
 	glove.shape = BoxShape3D.new()
-	glove.shape.size = Vector3.ONE * width * 1.35
+	glove.shape.size = Vector3.ONE * (width * 1.41 + 0.006)
 	glove.position.y = -0.19
 	glove.name = "Glove"
 	fore.add_child(glove)
 	fore.max_contacts_reported = 16
 	shell.arm(arm, fore, sign_z, width)
-	connect_parts(torso, arm, shoulder, -0.9, 2.4)
-	connect_parts(arm, fore, elbow, 0, 2.85)
+	if opponent:
+		var joint := ball_drive(torso, arm, shoulder, Vector3(0.35, 1.3, 1.45))
+		shoulders[side] = joint
+	else:
+		connect_parts(torso, arm, shoulder, -0.9, 2.4)
+	connect_parts(arm, fore, elbow, 0, 1.94 if heavy else 2.15)
 	var hip := pelvis.position + Vector3(0, 0, sign_z * 0.23)
 	var knee := hip + down(targets["Thigh" + side], B.SEGMENT)
 	var ankle := knee + down(targets["Shin" + side], B.SEGMENT)
@@ -201,12 +247,31 @@ func reset(use_heavy: bool) -> void:
 	for part in get_children():
 		part.free()
 	motors.clear()
+	shoulders.clear()
+	guarding = false
 	bodies.clear()
 	phase = Phase.STANDING
-	hp = {&"Head": B.HEAD_HP, &"Torso": B.TORSO_HP}
+	stamina = 100.0
+	regen_delay = 0.0
+	capacity = {&"Head": B.HEAD_HP, &"Torso": B.TORSO_HP}
+	zones = {&"Torso": &"Torso", &"Pelvis": &"Torso"}
+	for limb in LINKS:
+		for link in LINKS[limb]:
+			zones[link] = limb
+	for side in ["L", "R"]:
+		capacity[StringName("Arm" + side)] = B.HEAVY_ARM_HP if use_heavy else B.ARM_HP
+		capacity[StringName("Leg" + side)] = B.LIGHT_LEG_HP if use_heavy else B.LEG_HP
+	hp = capacity.duplicate()
 	disabled = false
 	stagger = 0.0
+	shock = 0.0
 	high_target = false
+	low_target = false
+	attacking = false
+	windup = 0.0
+	strike_time = 0.0
+	release_time = -1.0
+	extension = 0.0
 	phase_time = 0.0
 	push = 0.0
 	pushed = false
@@ -229,7 +294,7 @@ func reset(use_heavy: bool) -> void:
 	torso = body("Torso", B.TORSO_MASS, hip + Vector3.UP * .39, Vector3(.46, .57, .69))
 	var head := body("Head", B.HEAD_MASS, hip + Vector3.UP * .86, Vector3(.4, .32, .44))
 	shell.chassis(pelvis, torso, head)
-	build_waist(hip + Vector3.UP * .1)
+	waist = ball_drive(pelvis, torso, hip + Vector3.UP * .1, Vector3.ONE * .6)
 	connect_parts(torso, head, hip + Vector3.UP * .68, -0.6, 0.6)
 	build_side("L", -1)
 	build_side("R", 1)
@@ -243,17 +308,77 @@ func strike() -> void:
 	clock = 0
 
 
-func receive_hit(zone: StringName, impulse: float) -> int:
-	if disabled or not hp.has(zone) or impulse < B.MIN_IMPULSE:
+func spend(cost: float) -> void:
+	stamina = maxf(0, stamina - cost)
+	regen_delay = B.REGEN_DELAY
+	if overheated:
+		guarding = false
+
+
+func drive_rate(limb: StringName) -> float:
+	var speed := B.HOT_RATE if overheated else 1.0
+	if hp.has(limb) and hp[limb] * 2 < capacity[limb]:
+		speed *= B.WORN_RATE
+	return speed
+
+
+func upright() -> bool:
+	return not disabled and phase in [Phase.STANDING, Phase.RECOVERED]
+
+
+func can_guard() -> bool:
+	return upright() and not overheated and (hp[&"ArmL"] > 0 or hp[&"ArmR"] > 0)
+
+
+func hit_zone(part: RigidBody3D) -> StringName:
+	if part not in bodies:
+		return &""
+	return zones.get(part.name, &"")
+
+
+func apply_damage(zone: StringName, amount: float) -> int:
+	if disabled or hp.get(zone, 0) <= 0 or amount <= 0:
 		return 0
-	var damage := mini(hp[zone], roundi(impulse * B.DAMAGE_FACTOR))
+	var damage := mini(hp[zone], maxi(1, roundi(amount)))
 	hp[zone] -= damage
-	stagger = B.STAGGER_TIME
 	if hp[zone] == 0:
-		disabled = true
-		change_phase(Phase.FALLING)
-		set_drives(false)
+		if LINKS.has(zone):
+			detach(zone)
+		if zone == &"ArmR" and attacking:
+			attacking = false
+			windup = 0.0
+			low_target = false
+		if zone in [&"Head", &"Torso", &"LegL", &"LegR"]:
+			disabled = true
+			change_phase(Phase.FALLING)
+			set_drives(false)
+		if not can_guard():
+			guarding = false
 	return damage
+
+
+func detach(zone: StringName) -> void:
+	# Leave each chain on its current trajectory. Only sever its root joint.
+	var chain: Array = LINKS[zone]
+	for motor in motors.duplicate():
+		var child: Node = motor.get_node(motor.node_b)
+		if child.name not in chain:
+			continue
+		motors.erase(motor)
+		if child.name == chain.front():
+			motor.free()
+		else:
+			motor.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, false)
+	var side := String(zone).right(1)
+	if zone in [&"ArmL", &"ArmR"] and shoulders.has(side):
+		shoulders[side].free()
+		shoulders.erase(side)
+	for link in chain:
+		var part: RigidBody3D = get_node(NodePath(link))
+		bodies.erase(part)
+		part.collision_layer = 8
+		part.collision_mask = 1
+		part.can_sleep = true
 
 
 func push_test(direction: int, strong: bool) -> void:
@@ -267,10 +392,17 @@ func set_drives(enabled: bool) -> void:
 		motor.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, enabled)
 	for axis in ["x", "y", "z"]:
 		waist.set("angular_motor_%s/enabled" % axis, enabled)
+		for joint in shoulders.values():
+			joint.set("angular_motor_%s/enabled" % axis, enabled)
 
 
 func change_phase(next: Phase) -> void:
 	phase = next
+	if next == Phase.FALLING:
+		attacking = false
+		guarding = false
+		windup = 0.0
+		low_target = false
 	phase_time = 0.0
 
 
@@ -339,31 +471,63 @@ func crouch() -> float:
 
 func aim(reach: float) -> void:
 	var tuck := crouch()
+	if low_target and attacking:
+		tuck = smoothstep(0, 0.34, strike_time) * (1 - smoothstep(0.56, 1.15, strike_time))
 	targets["Pelvis"] = 0.0
-	targets["Torso"] = -B.LEAN * reach - 0.26 * tuck
+	targets["Torso"] = -(0.18 if low_target else B.LEAN) * reach - 0.26 * tuck + 0.04 * windup
 	targets["Head"] = 0.0
+	if stagger > 0:
+		var recoil_angle := (
+			shock
+			* smoothstep(0.0, B.STAGGER_TIME, stagger)
+			* smoothstep(0, 0.06, B.STAGGER_TIME - stagger)
+		)
+		targets["Torso"] += recoil_angle
+		targets["Head"] += recoil_angle * 1.65
 
 	var progress := clampf(step_clock / B.STEP_TIME, 0, 1)
 	var advance := smoothstep(0, 1, progress) * step_length
 	for side in ["L", "R"]:
 		var front: bool = side == "R"
 		var stretch := reach if front else 0.0
-		targets["Arm" + side] = lerpf(0.0, 2.03 if high_target else 1.46, stretch)
-		targets["Fore" + side] = (
-			lerpf(2.42, 2.07 if high_target else 1.68, stretch)
-			+ (0.66 * sin(PI * stretch) if high_target else 0.0)
+		var guard := 1.88 if heavy else 2.12
+		var draw := windup if front else 0.0
+		var upper := 2.03 if high_target else 1.46
+		var forearm := 2.07 if high_target else 1.68
+		if low_target:
+			upper = 0.82
+			forearm = 0.89
+		targets["Arm" + side] = upper * stretch - draw * 0.17
+		var arc := 0.76 * sin(PI * stretch) if high_target else 0.0
+		targets["Fore" + side] = minf(
+			lerpf(guard, forearm, stretch) + arc - draw * 0.17, targets["Arm" + side] + guard
 		)
+		if guarding:
+			targets["Arm" + side] = 1.12
+			targets["Fore" + side] = 2.94
 		if phase == Phase.RISING:
 			var brace := tuck * smoothstep(0, 0.42, phase_time)
 			if side == brace_side:
 				targets["Arm" + side] = -0.36 * brace
-				targets["Fore" + side] = lerpf(2.42, 0.55, brace)
+				targets["Fore" + side] = lerpf(guard, 0.55, brace)
 			else:
 				targets["Arm" + side] = 0.72 * brace
-				targets["Fore" + side] = lerpf(2.42, 1.86, brace)
+				targets["Fore" + side] = lerpf(guard, 1.86, brace)
 		var x := B.STANCE + advance if front else -B.STANCE
-		var height := B.HIP_HEIGHT - 0.26 * tuck - (B.LIFT * sin(PI * progress) if front else 0.0)
-		var dx := x - (B.HIP_X - 0.12 * tuck + B.SHIFT * reach + advance * B.HIP_FOLLOW)
+		var height := (
+			B.HIP_HEIGHT
+			- (0.34 if low_target else 0.26) * tuck
+			- (B.LIFT * sin(PI * progress) if front else 0.0)
+		)
+		var dx := (
+			x
+			- (
+				B.HIP_X
+				+ (0.03 if low_target else -0.12) * tuck
+				+ B.SHIFT * reach
+				+ advance * B.HIP_FOLLOW
+			)
+		)
 		# Solve the two equal-length leg links for the desired ankle.
 		var bend := acos(clampf(Vector2(dx, height).length() / (2 * B.SEGMENT), 0, 1))
 		targets["Thigh" + side] = atan2(dx, height) + bend
@@ -375,7 +539,7 @@ func aim(reach: float) -> void:
 func support_polygon() -> PackedVector2Array:
 	var points := PackedVector2Array()
 	for foot: RigidBody3D in [forward_foot, rear_foot]:
-		if foot.get_contact_count() == 0:
+		if foot not in bodies or foot.get_contact_count() == 0:
 			continue
 		for x in [-B.TOE, B.TOE]:
 			for z in [-B.FOOT_HALF_WIDTH, B.FOOT_HALF_WIDTH]:
@@ -407,6 +571,7 @@ func measure() -> void:
 		edge = maxf(edge, corner.x)
 	balanced = (
 		support.size() >= 3
+		and not disabled
 		and Geometry2D.is_point_in_polygon(capture, support)
 		and forward_foot.get_contact_count() > 0
 		and rear_foot.get_contact_count() > 0
@@ -418,7 +583,54 @@ func measure() -> void:
 	foot_x = forward_foot.position.x - start_x
 
 
+func begin_attack(high: bool, low: bool) -> void:
+	high_target = high
+	low_target = low
+	attacking = true
+	spend(B.HEAVY_COST if heavy else B.STRIKE_COST)
+	strike_time = 0
+	release_time = -1
+	clock = 0
+
+
+func can_hit() -> bool:
+	# Leave a short contact window for the physical arm to catch up with its target.
+	return (
+		attacking
+		and extension > 0.0
+		and (release_time < 0 or strike_time - release_time <= B.CONTACT_HOLD)
+	)
+
+
+func recoil() -> void:
+	if release_time < 0:
+		release_reach = extension
+		release_time = strike_time
+
+
+func attack_motion(dt: float) -> float:
+	if not attacking:
+		return 0.0
+	strike_time += dt * drive_rate(&"ArmR")
+	var t := strike_time - B.DRAW - (0.24 if low_target else 0.0)
+	var duration := B.HEAVY_EXTENSION if heavy else B.EXTENSION
+	windup = smoothstep(0, B.DRAW, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
+	extension = smoothstep(0, duration, t)
+	if t >= duration:
+		recoil()
+	if release_time >= 0:
+		var pull := strike_time - release_time
+		extension = release_reach * (1 - smoothstep(B.CONTACT_HOLD, B.RETURN, pull))
+		if pull > B.RETURN + B.RESET_DELAY and (not low_target or strike_time > 1.15):
+			attacking = false
+	return extension
+
+
 func _physics_process(dt: float) -> void:
+	if regen_delay > 0:
+		regen_delay -= dt
+	elif not attacking and not guarding:
+		stamina = minf(100, stamina + dt * B.REGEN_RATE)
 	measure()
 	update_balance(dt)
 	if phase == Phase.DOWN or phase == Phase.FALLING:
@@ -430,9 +642,11 @@ func _physics_process(dt: float) -> void:
 			torso.apply_central_impulse(Vector3.BACK * push)
 			pushed = true
 			stable_time = 0
+	elif sparring:
+		reach = attack_motion(dt)
 	elif push == 0 and clock >= 0 and phase == Phase.STANDING:
 		clock += dt
-		var t := (clock - B.SETTLE) * (B.SPARRING_RATE if sparring else B.MOTION_RATE)
+		var t := (clock - B.SETTLE) * B.MOTION_RATE
 		reach = (
 			smoothstep(0, B.STRIKE_TIME, t)
 			* (1 - smoothstep(B.STRIKE_TIME, B.STRIKE_TIME + B.RETURN_TIME, t))
@@ -469,6 +683,11 @@ func _physics_process(dt: float) -> void:
 			- targets[String(a.name)]
 			- (a.basis.inverse() * b.basis).get_euler().z
 		)
+		var gain := B.DRIVE_GAIN
+		if sparring and b.name in [&"ArmR", &"ForeR"]:
+			gain = B.PUNCH_GAIN
+		var efficiency := drive_rate(zones[b.name])
+		motor.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, B.DRIVE_LIMIT * efficiency)
 		motor.set_param(
-			HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -B.DRIVE_GAIN * wrapf(error, -PI, PI)
+			HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -gain * efficiency * wrapf(error, -PI, PI)
 		)

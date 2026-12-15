@@ -12,14 +12,32 @@ const FRAME_COLOR := Color("#243445")
 var zone := &""
 var impulse := 0.0
 var damage := 0
+var recoil_damage := 0
+var blocked := false
 var impact := Vector3.ZERO
 var flash := 0.0
-var attacking := false
+var attacking: bool:
+	get:
+		return rig.attacking
 var health_bars := {}
 var health_labels := {}
 var callout: Label
 var result: Label
 var loadout: Label
+var guard_button: Button
+var attacker_state: Label
+var guard_state: Label
+var arm_health: Label
+var energy: ProgressBar
+var guard_energy: ProgressBar
+const ZONES := {
+	&"Head": "Голова",
+	&"Torso": "Корпус",
+	&"ArmL": "Левая рука",
+	&"ArmR": "Правая рука",
+	&"LegL": "Левая нога",
+	&"LegR": "Правая нога"
+}
 var actions: Array[Button] = []
 var sparks: Array[MeshInstance3D] = []
 var flare := OmniLight3D.new()
@@ -33,36 +51,43 @@ func _ready() -> void:
 
 func select_build(index: int) -> void:
 	loadout.text = "Тяжёлые руки  /  Лёгкие ноги" if index == 1 else "Средняя сборка"
-	attacking = false
 	zone = &""
 	flash = 0
 	impulse = 0
 	damage = 0
+	recoil_damage = 0
+	blocked = false
 	rig.position = Vector3(-B.CONTACT_DISTANCE / 2, 0, -B.LANE_OFFSET / 2)
 	rival.position = -rig.position
 	rig.reset(index == 1)
 	rival.reset(false)
 
 
-func punch(high: bool) -> void:
-	if attacking or rival.disabled:
+func toggle_guard() -> void:
+	if rival.can_guard():
+		rival.guarding = not rival.guarding
+
+
+func can_punch() -> bool:
+	return (
+		not attacking and rig.upright() and rival.upright() and rig.hp.ArmR > 0 and rig.stamina > 0
+	)
+
+
+func punch(high: bool, low := false) -> void:
+	if not can_punch():
 		return
-	rig.high_target = high
-	rig.clock = 0
-	attacking = true
+	rig.begin_attack(high, low)
 	zone = &""
 	impulse = 0
 	damage = 0
+	recoil_damage = 0
+	blocked = false
 
 
 func _physics_process(dt: float) -> void:
 	flash = maxf(0, flash - dt)
-	if not attacking:
-		return
-	var elapsed: float = (rig.clock - B.SETTLE) * B.SPARRING_RATE
-	if elapsed > B.STRIKE_TIME + B.RETURN_TIME + 0.55:
-		attacking = false
-	elif elapsed > 0 and elapsed < B.STRIKE_TIME + 0.1 and zone == &"":
+	if rig.can_hit() and zone == &"":
 		read_glove()
 
 
@@ -75,23 +100,37 @@ func read_glove() -> void:
 	var points := {}
 	for i in state.get_contact_count():
 		var body := state.get_contact_collider_object(i) as RigidBody3D
-		if not body or body.get_parent() != rival or not rival.hp.has(body.name):
+		if not body or body.get_parent() != rival:
+			continue
+		var part := rival.hit_zone(body)
+		if part == &"":
 			continue
 		var owner_id := arm.shape_find_owner(state.get_contact_local_shape(i))
 		if arm.shape_owner_get_owner(owner_id).name != &"Glove":
 			continue
 		var normal := state.get_contact_local_normal(i)
 		var strength := absf(state.get_contact_impulse(i).dot(normal))
-		totals[body.name] = totals.get(body.name, 0.0) + strength
-		points[body.name] = state.get_contact_local_position(i)
+		totals[part] = totals.get(part, 0.0) + strength
+		points[part] = state.get_contact_local_position(i)
 	for part in totals:
 		if totals[part] > strongest and totals[part] >= B.MIN_IMPULSE:
 			zone = part
 			strongest = totals[part]
 	if zone != &"":
+		rig.recoil()
 		impact = points[zone]
 		impulse = strongest
-		damage = rival.receive_hit(zone, impulse)
+		blocked = rival.guarding and zone in [&"ArmL", &"ArmR"]
+		var raw := impulse * B.DAMAGE_FACTOR
+		if blocked:
+			rival.spend(B.BLOCK_COST)
+		else:
+			rival.stagger = B.STAGGER_TIME
+			rival.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
+		damage = rival.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))
+		recoil_damage = rig.apply_damage(
+			&"ArmR", raw * (B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL)
+		)
 		flash = 0.45
 		flare.global_position = impact + Vector3(0, 0, .24)
 
@@ -99,7 +138,7 @@ func read_glove() -> void:
 func build_stage() -> void:
 	camera = Camera3D.new()
 	add_child(camera)
-	camera.position = Vector3(1.64, 1.58, 4.78)
+	camera.position = Vector3(-0.6, 2.1, 5.07)
 	camera.look_at(Vector3(0, 1.09, 0))
 	camera.fov = 37.5
 	var env := Environment.new()
@@ -215,33 +254,42 @@ func action(row: Control, title: String, callback: Callable, primary := false) -
 	return button
 
 
+func meter(parent: Control, width: int, tint: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(width, 7)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_theme_stylebox_override("fill", style(tint, 0))
+	bar.add_theme_stylebox_override("background", style(Color("#364350"), 0))
+	parent.add_child(bar)
+	return bar
+
+
 func build_controls() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var left := panel_at(layer, Vector2(24, 22), 310)
+	var left := panel_at(layer, Vector2(18, 18), 261)
 	caption(left, "АТАКА", 14, GOLD)
-	loadout = caption(left, "", 18, WHITE)
-	caption(left, "1  /  2     Сменить сборку", 14, MUTED)
-	var right := panel_at(layer, Vector2(766, 22), 310)
+	loadout = caption(left, "", 15, WHITE)
+	arm_health = caption(left, "", 14, WHITE)
+	attacker_state = caption(left, "", 14, MINT)
+	energy = meter(left, 214, MINT)
+	var right := panel_at(layer, Vector2(821, 18), 261)
 	caption(right, "ЗАЩИТА", 14, RED)
-	for part in [&"Head", &"Torso"]:
+	for part in ZONES:
 		var line := HBoxContainer.new()
 		right.add_child(line)
-		var label := caption(line, "Голова" if part == &"Head" else "Корпус", 15, WHITE)
-		label.custom_minimum_size.x = 68
-		var bar := ProgressBar.new()
-		bar.max_value = rival.hp[part]
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(129, 9)
-		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bar.add_theme_stylebox_override("fill", style(RED, 0))
-		bar.add_theme_stylebox_override("background", style(Color("#364350"), 0))
-		line.add_child(bar)
+		var label := caption(line, ZONES[part], 14, WHITE)
+		label.custom_minimum_size.x = 93
+		var bar := meter(line, 69, RED)
+		bar.max_value = rival.capacity[part]
 		health_bars[part] = bar
-		health_labels[part] = caption(line, "", 14, WHITE)
+		health_labels[part] = caption(line, "", 13, WHITE)
+	guard_state = caption(right, "", 14, MINT)
+	guard_energy = meter(right, 214, MINT)
 	var center := VBoxContainer.new()
-	center.position = Vector2(340, 12)
-	center.custom_minimum_size.x = 420
+	center.position = Vector2(318, 12)
+	center.custom_minimum_size.x = 464
 	center.add_theme_constant_override("separation", 1)
 	layer.add_child(center)
 	caption(center, "DEADWEIGHT", 21, WHITE).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -253,13 +301,15 @@ func build_controls() -> void:
 	row.position = Vector2(0, 606)
 	row.custom_minimum_size.x = 1100
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 6)
 	layer.add_child(row)
-	action(row, "[1 / 2]  Сборка", func(): select_build(0 if rig.heavy else 1))
+	action(row, "[1/2] Сборка", func(): select_build(0 if rig.heavy else 1))
 	actions.append(action(row, "[Q]  В голову", punch.bind(true), true))
 	actions.append(action(row, "[E]  В корпус", punch.bind(false), true))
+	actions.append(action(row, "[Z]  По ногам", punch.bind(false, true), true))
+	guard_button = action(row, "[B]  Блок", toggle_guard)
 	action(row, "[R]  Сброс", reset_pair)
-	action(row, "[Tab]  Равновесие", switch_stand)
+	action(row, "[Tab] Стенд", switch_stand)
 
 
 func switch_stand() -> void:
@@ -281,8 +331,23 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				punch(true)
 			KEY_E:
 				punch(false)
+			KEY_Z:
+				punch(false, true)
+			KEY_B:
+				toggle_guard()
 			KEY_R:
 				reset_pair()
+
+
+func report_energy(robot: Rig, label: Label, bar: ProgressBar) -> void:
+	bar.value = robot.stamina
+	var mode := "Стамина"
+	if robot.overheated:
+		mode = "ПЕРЕГРЕВ"
+	elif robot.guarding:
+		mode = "Блок"
+	label.text = "%s   %d%%" % [mode, robot.stamina]
+	label.add_theme_color_override("font_color", RED if robot.overheated else MINT)
 
 
 func _process(_dt: float) -> void:
@@ -290,17 +355,36 @@ func _process(_dt: float) -> void:
 		var bar: ProgressBar = health_bars[part]
 		bar.value = rival.hp[part]
 		health_labels[part].text = "%d / %d" % [bar.value, bar.max_value]
+	arm_health.text = "Правая рука   %d / %d" % [rig.hp.ArmR, rig.capacity.ArmR]
+	if rig.hp.ArmR > 0 and rig.hp.ArmR * 2 < rig.capacity.ArmR:
+		arm_health.text += "  ·  Износ"
+	report_energy(rig, attacker_state, energy)
+	report_energy(rival, guard_state, guard_energy)
+	guard_button.disabled = not rival.can_guard()
+	guard_button.text = "[B]  Снять блок" if rival.guarding else "[B]  Блок"
 	for button in actions:
-		button.disabled = attacking or rival.disabled
+		button.disabled = not can_punch()
 	if rival.disabled:
-		callout.text = "Соперник отключён  ·  [R] Сброс"
+		callout.text = "Соперник упал  ·  [R] Сброс"
+		if zone != &"" and zone != &"Torso" and rival.hp[zone] == 0:
+			callout.text = ZONES[zone] + "  ·  Отрыв  ·  [R] Сброс"
+	elif rig.hp.ArmR == 0:
+		callout.text = "Потеря руки  ·  [R] Сброс"
 	elif zone != &"":
-		callout.text = "Попадание в голову" if zone == &"Head" else "Попадание в корпус"
+		callout.text = ("Блок  ·  " if blocked else "") + ZONES[zone]
+		if rival.hp[zone] == 0:
+			callout.text += "  ·  Отрыв"
 	elif attacking:
 		callout.text = "Удар в голову" if rig.high_target else "Удар в корпус"
+		if rig.low_target:
+			callout.text = "Удар по ногам"
 	else:
 		callout.text = "Промах" if rig.clock >= 0 else "Проверка контакта"
-	result.text = "%.1f Н·с    /    −%d HP" % [impulse, damage] if zone != &"" else ""
+	result.text = (
+		"%.1f Н·с    /    −%d HP    /    Отдача −%d HP" % [impulse, damage, recoil_damage]
+		if zone != &""
+		else ""
+	)
 	flare.light_energy = 3.5 * smoothstep(.32, .45, flash)
 	for i in sparks.size():
 		var spark := sparks[i]

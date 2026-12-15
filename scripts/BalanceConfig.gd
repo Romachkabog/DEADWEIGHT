@@ -56,11 +56,36 @@ const SOLE_TOLERANCE := 0.018
 const STABLE_TIME := 0.25
 
 # Contact stand. Normal impulse in N s, hit points per N s.
-const SPARRING_RATE := 1.10
-const CONTACT_DISTANCE := 1.20
-const LANE_OFFSET := 0.36
+const DRAW := 0.12
+const EXTENSION := 0.245
+const HEAVY_EXTENSION := 0.285
+const CONTACT_HOLD := 0.048
+const RETURN := 0.43
+const RESET_DELAY := 0.22
+const PUNCH_GAIN := 22.0
+const CONTACT_DISTANCE := 1.16
+const LANE_OFFSET := 0.46
 const MIN_IMPULSE := 0.6
-const DAMAGE_FACTOR := 3.0
+const DAMAGE_FACTOR := 4.65
 const HEAD_HP := 60
 const TORSO_HP := 100
 const STAGGER_TIME := 0.32
+const SHOCK_PER_IMPULSE := 1.0 / 44.0
+const MAX_SHOCK := 0.23
+
+# Rates are per second. Blocking spends energy on impact.
+const ARM_HP := 25
+const HEAVY_ARM_HP := 44
+const LEG_HP := 22
+const LIGHT_LEG_HP := 14
+const BLOCK_DAMAGE := 0.30
+const BLOCK_RECOIL := 0.25
+const ARMOR_RECOIL := 0.10
+const STRIKE_COST := 22.0
+const HEAVY_COST := 33.0
+const BLOCK_COST := 16.0
+const REGEN_DELAY := 1.15
+const REGEN_RATE := 26.0
+const OVERHEAT := 15.0
+const HOT_RATE := 0.50
+const WORN_RATE := 0.70
