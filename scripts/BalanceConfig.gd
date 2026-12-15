@@ -54,3 +54,13 @@ const RIGHTING_LIMIT := 13.0
 const FOOT_HALF_WIDTH := 0.125
 const SOLE_TOLERANCE := 0.018
 const STABLE_TIME := 0.25
+
+# Contact stand. Normal impulse in N s, hit points per N s.
+const SPARRING_RATE := 1.10
+const CONTACT_DISTANCE := 1.20
+const LANE_OFFSET := 0.36
+const MIN_IMPULSE := 0.6
+const DAMAGE_FACTOR := 3.0
+const HEAD_HP := 60
+const TORSO_HP := 100
+const STAGGER_TIME := 0.32

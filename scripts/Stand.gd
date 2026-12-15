@@ -1,7 +1,7 @@
 extends Node3D
 @onready var rig = $RobotRig
 var info: Label
-var selection := OptionButton.new()
+var selection: OptionButton
 
 func block(size: Vector3, pos: Vector3, tint: Color) -> void:
 	var model := MeshInstance3D.new()
@@ -51,6 +51,7 @@ func build_controls() -> void:
 	title.text = "DEADWEIGHT  /  Стенд равновесия"
 	title.add_theme_font_size_override("font_size",22)
 	box.add_child(title)
+	selection = OptionButton.new()
 	selection.add_item("1   Средняя сборка")
 	selection.add_item("2   Тяжёлые руки · лёгкие ноги")
 	box.add_child(selection)

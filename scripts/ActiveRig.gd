@@ -1,13 +1,22 @@
 extends Node3D
 const B = preload("res://scripts/BalanceConfig.gd")
-const Style = preload("res://scripts/RobotRig.gd")
+const Shell = preload("res://scripts/BoxerShell.gd")
+var shell: Shell
 
 enum Phase { STANDING, FALLING, DOWN, RISING, RECOVERED }
 
+@export var opponent := false
+var high_target := false
+var sparring := false
+var stagger := 0.0
+var hp := {}
+var disabled := false
 var phase := Phase.STANDING
 var phase_time := 0.0
 var stable_time := 0.0
 var recovery_time := 0.0
+var standing_up := 0.0
+var brace_side := "R"
 var center_xz := Vector2.ZERO
 var speed_xz := Vector2.ZERO
 var capture := Vector2.ZERO
@@ -51,37 +60,11 @@ var forward_foot: RigidBody3D
 
 
 func _ready() -> void:
+	shell = Shell.new(opponent)
 	reset(false)
 
 
-func box(parent: Node3D, size: Vector3, color: Color, offset := Vector3.ZERO) -> void:
-	var mesh := MeshInstance3D.new()
-	mesh.mesh = BoxMesh.new()
-	mesh.mesh.size = size
-	mesh.position = offset
-	var paint := StandardMaterial3D.new()
-	paint.albedo_color = color
-	mesh.material_override = paint
-	parent.add_child(mesh)
-
-
-func hub(parent: Node3D, at: Vector3, radius: float, length: float, color: Color) -> void:
-	var mesh := MeshInstance3D.new()
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = radius
-	cylinder.bottom_radius = radius
-	cylinder.height = length
-	cylinder.radial_segments = 12
-	mesh.mesh = cylinder
-	mesh.rotation.x = PI / 2
-	mesh.position = at
-	var paint := StandardMaterial3D.new()
-	paint.albedo_color = color
-	mesh.material_override = paint
-	parent.add_child(mesh)
-
-
-func body(id: String, kg: float, pos: Vector3, size: Vector3, color: Color) -> RigidBody3D:
+func body(id: String, kg: float, pos: Vector3, size: Vector3) -> RigidBody3D:
 	var part := RigidBody3D.new()
 	part.name = id
 	part.mass = kg
@@ -91,13 +74,12 @@ func body(id: String, kg: float, pos: Vector3, size: Vector3, color: Color) -> R
 	part.can_sleep = false
 	part.linear_damp = B.LINEAR_DAMP
 	part.angular_damp = B.ANGULAR_DAMP
-	part.collision_layer = 2
-	part.collision_mask = 1
+	part.collision_layer = 4 if opponent else 2
+	part.collision_mask = 3 if opponent else 5
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
 	shape.shape.size = size
 	part.add_child(shape)
-	box(part, size, color)
 	add_child(part)
 	bodies.append(part)
 	return part
@@ -166,18 +148,13 @@ func build_side(side: String, sign_z: float) -> void:
 	var shoulder := torso.position + Vector3(0, 0.18, sign_z * 0.48)
 	var elbow := shoulder + down(targets["Arm" + side], 0.42)
 	var arm := body(
-		"Arm" + side,
-		arm_mass * 0.35,
-		(shoulder + elbow) / 2,
-		Vector3(width, 0.42, width),
-		Style.IRON
+		"Arm" + side, arm_mass * 0.35, (shoulder + elbow) / 2, Vector3(width, 0.42, width)
 	)
 	var fore := body(
 		"Fore" + side,
 		arm_mass * 0.65,
 		elbow + down(targets["Fore" + side], 0.23),
-		Vector3(width, 0.46, width),
-		Style.BRASS
+		Vector3(width, 0.46, width)
 	)
 	# Keep the calibrated drive pivot while allowing the glove to bear weight.
 	fore.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
@@ -185,50 +162,28 @@ func build_side(side: String, sign_z: float) -> void:
 	glove.shape = BoxShape3D.new()
 	glove.shape.size = Vector3.ONE * width * 1.35
 	glove.position.y = -0.19
+	glove.name = "Glove"
 	fore.add_child(glove)
-	box(fore, glove.shape.size, Style.BRASS, glove.position)
-	hub(arm, Vector3.UP * 0.21, width * 0.68, width + 0.12, Style.ARMOR)
-	hub(arm, Vector3.UP * 0.21, width * 0.41, width + 0.14, Style.IRON)
-	hub(arm, Vector3.UP * 0.21, width * 0.18, width + 0.15, Style.BRASS)
-	hub(arm, Vector3.DOWN * 0.21, width * 0.57, width + 0.06, Style.IRON)
-	box(fore, Vector3(width * 1.39, 0.06, width * 1.39), Style.IRON, Vector3(0, -0.05, 0))
-	for finger in range(3):
-		box(
-			fore,
-			Vector3(width * 1.39, 0.065, width * 1.39),
-			Color("#eda453"),
-			Vector3(0, -0.14 - finger * 0.085, 0)
-		)
+	fore.max_contacts_reported = 16
+	shell.arm(arm, fore, sign_z, width)
 	connect_parts(torso, arm, shoulder, -0.9, 2.4)
 	connect_parts(arm, fore, elbow, 0, 2.85)
 	var hip := pelvis.position + Vector3(0, 0, sign_z * 0.23)
 	var knee := hip + down(targets["Thigh" + side], B.SEGMENT)
 	var ankle := knee + down(targets["Shin" + side], B.SEGMENT)
 	var thigh := body(
-		"Thigh" + side,
-		leg_mass * 0.44,
-		(hip + knee) / 2,
-		Vector3(depth, B.SEGMENT, depth),
-		Style.ARMOR
+		"Thigh" + side, leg_mass * 0.44, (hip + knee) / 2, Vector3(depth, B.SEGMENT, depth)
 	)
 	var shin := body(
-		"Shin" + side,
-		leg_mass * 0.32,
-		(knee + ankle) / 2,
-		Vector3(depth * 0.8, B.SEGMENT, depth),
-		Style.IRON
+		"Shin" + side, leg_mass * 0.32, (knee + ankle) / 2, Vector3(depth * 0.8, B.SEGMENT, depth)
 	)
 	var foot := body(
 		"Foot" + side,
 		leg_mass * 0.24,
 		ankle - Vector3.UP * B.ANKLE_Y / 2,
-		Vector3(B.TOE * 2, B.ANKLE_Y, 2 * B.FOOT_HALF_WIDTH),
-		Style.ARMOR
+		Vector3(B.TOE * 2, B.ANKLE_Y, 2 * B.FOOT_HALF_WIDTH)
 	)
-	hub(thigh, Vector3.DOWN * B.SEGMENT / 2, depth * 0.56, depth + 0.04, Style.IRON)
-	hub(thigh, Vector3.DOWN * B.SEGMENT / 2, depth * 0.29, depth + 0.06, Style.BRASS)
-	box(shin, Vector3(depth * .94, .22, depth * .94), Style.ARMOR, Vector3(0, -.045, 0))
-	box(foot, Vector3(B.TOE * 2, .035, .26), Style.IRON, Vector3(0, -.041, 0))
+	shell.leg(thigh, shin, foot, sign_z, depth)
 	foot.physics_material_override = PhysicsMaterial.new()
 	foot.physics_material_override.friction = 1.0
 	foot.contact_monitor = true
@@ -248,6 +203,10 @@ func reset(use_heavy: bool) -> void:
 	motors.clear()
 	bodies.clear()
 	phase = Phase.STANDING
+	hp = {&"Head": B.HEAD_HP, &"Torso": B.TORSO_HP}
+	disabled = false
+	stagger = 0.0
+	high_target = false
 	phase_time = 0.0
 	push = 0.0
 	pushed = false
@@ -261,19 +220,15 @@ func reset(use_heavy: bool) -> void:
 	speed_xz = Vector2.ZERO
 	stable_time = 0
 	recovery_time = 0
+	standing_up = 0
 	peak_roll = 0
 	foot_x = 0
 	aim(0)
 	var hip := Vector3(B.HIP_X, B.HIP_HEIGHT + B.ANKLE_Y, 0)
-	pelvis = body("Pelvis", B.PELVIS_MASS, hip, Vector3(.38, .2, .62), Style.IRON)
-	torso = body("Torso", B.TORSO_MASS, hip + Vector3.UP * .39, Vector3(.46, .57, .69), Style.ARMOR)
-	var head := body("Head", B.HEAD_MASS, hip + Vector3.UP * .86, Vector3(.4, .32, .44), Style.IRON)
-	box(head, Vector3(.04, .09, .38), Style.SIGNAL, Vector3(.21, 0, 0))
-	box(torso, Vector3(.06, .3, .56), Style.IRON, Vector3(.22, .06, 0))
-	for vent in range(3):
-		box(torso, Vector3(.02, .026, .39), Style.BRASS, Vector3(.25, vent * .068, 0))
-	box(head, Vector3(.38, .05, .46), Style.ARMOR, Vector3(0, .15, 0))
-	hub(head, Vector3.ZERO, 0.1, 0.48, Style.ARMOR)
+	pelvis = body("Pelvis", B.PELVIS_MASS, hip, Vector3(.38, .2, .62))
+	torso = body("Torso", B.TORSO_MASS, hip + Vector3.UP * .39, Vector3(.46, .57, .69))
+	var head := body("Head", B.HEAD_MASS, hip + Vector3.UP * .86, Vector3(.4, .32, .44))
+	shell.chassis(pelvis, torso, head)
 	build_waist(hip + Vector3.UP * .1)
 	connect_parts(torso, head, hip + Vector3.UP * .68, -0.6, 0.6)
 	build_side("L", -1)
@@ -286,6 +241,19 @@ func reset(use_heavy: bool) -> void:
 func strike() -> void:
 	reset(heavy)
 	clock = 0
+
+
+func receive_hit(zone: StringName, impulse: float) -> int:
+	if disabled or not hp.has(zone) or impulse < B.MIN_IMPULSE:
+		return 0
+	var damage := mini(hp[zone], roundi(impulse * B.DAMAGE_FACTOR))
+	hp[zone] -= damage
+	stagger = B.STAGGER_TIME
+	if hp[zone] == 0:
+		disabled = true
+		change_phase(Phase.FALLING)
+		set_drives(false)
+	return damage
 
 
 func push_test(direction: int, strong: bool) -> void:
@@ -324,16 +292,27 @@ func update_balance(dt: float) -> void:
 			):
 				change_phase(Phase.DOWN)
 		Phase.DOWN:
-			if phase_time >= B.REST_TIME:
+			if not disabled and phase_time >= B.REST_TIME:
+				brace_side = "R" if pelvis.basis.y.z > 0 else "L"
+				standing_up = 0
 				change_phase(Phase.RISING)
 				set_drives(true)
 		Phase.RISING:
+			if (
+				standing_up > 0
+				or (
+					pelvis.basis.y.y > 0.98
+					and forward_foot.get_contact_count()
+					and rear_foot.get_contact_count()
+				)
+			):
+				standing_up += dt
 			if stable_time >= B.STABLE_TIME:
 				change_phase(Phase.RECOVERED)
 
 
 func stabilize() -> void:
-	var tilt := pelvis.basis.y.cross(Vector3.UP)
+	var tilt := pelvis.global_basis.y.cross(Vector3.UP)
 	var spin := pelvis.angular_velocity.slide(Vector3.UP)
 	# The simulated reaction wheel supplies bounded torque, including during righting.
 	var torque := (tilt * B.GYRO_GAIN - spin * B.GYRO_DAMP).limit_length(B.GYRO_LIMIT)
@@ -341,24 +320,50 @@ func stabilize() -> void:
 		var drive := (tilt * B.RIGHTING_GAIN - spin * B.RIGHTING_DAMP).limit_length(
 			B.RIGHTING_LIMIT
 		)
-		torque = drive * total_mass
+		torque = drive * total_mass * smoothstep(0.14, 0.55, phase_time)
+		if (
+			not forward_foot.get_contact_count()
+			and not rear_foot.get_contact_count()
+			and not get_node("Fore" + brace_side).get_contact_count()
+		):
+			return
 	pelvis.apply_torque(torque)
 
 
+# Tuck both legs and keep the lower arm braced until both soles carry weight.
+func crouch() -> float:
+	if phase != Phase.RISING:
+		return 0.0
+	return 1.0 - smoothstep(0.1, 1.05, standing_up)
+
+
 func aim(reach: float) -> void:
+	var tuck := crouch()
 	targets["Pelvis"] = 0.0
-	targets["Torso"] = -B.LEAN * reach
+	targets["Torso"] = -B.LEAN * reach - 0.26 * tuck
 	targets["Head"] = 0.0
+
 	var progress := clampf(step_clock / B.STEP_TIME, 0, 1)
 	var advance := smoothstep(0, 1, progress) * step_length
 	for side in ["L", "R"]:
 		var front: bool = side == "R"
 		var stretch := reach if front else 0.0
-		targets["Arm" + side] = lerpf(0.0, 1.46, stretch)
-		targets["Fore" + side] = lerpf(2.42, 1.68, stretch)
+		targets["Arm" + side] = lerpf(0.0, 2.03 if high_target else 1.46, stretch)
+		targets["Fore" + side] = (
+			lerpf(2.42, 2.07 if high_target else 1.68, stretch)
+			+ (0.66 * sin(PI * stretch) if high_target else 0.0)
+		)
+		if phase == Phase.RISING:
+			var brace := tuck * smoothstep(0, 0.42, phase_time)
+			if side == brace_side:
+				targets["Arm" + side] = -0.36 * brace
+				targets["Fore" + side] = lerpf(2.42, 0.55, brace)
+			else:
+				targets["Arm" + side] = 0.72 * brace
+				targets["Fore" + side] = lerpf(2.42, 1.86, brace)
 		var x := B.STANCE + advance if front else -B.STANCE
-		var height := B.HIP_HEIGHT - (B.LIFT * sin(PI * progress) if front else 0.0)
-		var dx := x - (B.HIP_X + B.SHIFT * reach + advance * B.HIP_FOLLOW)
+		var height := B.HIP_HEIGHT - 0.26 * tuck - (B.LIFT * sin(PI * progress) if front else 0.0)
+		var dx := x - (B.HIP_X - 0.12 * tuck + B.SHIFT * reach + advance * B.HIP_FOLLOW)
 		# Solve the two equal-length leg links for the desired ankle.
 		var bend := acos(clampf(Vector2(dx, height).length() / (2 * B.SEGMENT), 0, 1))
 		targets["Thigh" + side] = atan2(dx, height) + bend
@@ -387,7 +392,8 @@ func measure() -> void:
 	for part in bodies:
 		mass += part.mass
 		center += part.mass * part.position
-		momentum += part.mass * Vector2(part.linear_velocity.x, part.linear_velocity.z)
+		var local_speed := global_basis.inverse() * part.linear_velocity
+		momentum += part.mass * Vector2(local_speed.x, local_speed.z)
 	total_mass = mass
 	center /= mass
 	center_xz = Vector2(center.x, center.z)
@@ -426,7 +432,7 @@ func _physics_process(dt: float) -> void:
 			stable_time = 0
 	elif push == 0 and clock >= 0 and phase == Phase.STANDING:
 		clock += dt
-		var t := (clock - B.SETTLE) * B.MOTION_RATE
+		var t := (clock - B.SETTLE) * (B.SPARRING_RATE if sparring else B.MOTION_RATE)
 		reach = (
 			smoothstep(0, B.STRIKE_TIME, t)
 			* (1 - smoothstep(B.STRIKE_TIME, B.STRIKE_TIME + B.RETURN_TIME, t))
@@ -451,7 +457,10 @@ func _physics_process(dt: float) -> void:
 			)
 	aim(reach)
 	drive_waist(reach)
-	stabilize()
+	if stagger > 0:
+		stagger -= dt
+	else:
+		stabilize()
 	for motor in motors:
 		var a: RigidBody3D = motor.get_node(motor.node_a)
 		var b: RigidBody3D = motor.get_node(motor.node_b)

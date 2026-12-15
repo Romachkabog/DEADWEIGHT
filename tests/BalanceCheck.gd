@@ -80,12 +80,18 @@ func check_push(stand, key: Key) -> void:
 	var min_height := INF
 	var went_down := false
 	var rising := false
+	var braced := false
+	var crouched := false
 	for tick in 900 if strong else 480:
 		await physics_frame
 		max_shift = maxf(max_shift, direction * rig.center_xz.y)
 		min_height = minf(min_height, rig.pelvis.position.y)
 		went_down = went_down or rig.phase == Rig.Phase.DOWN
-		rising = rising or rig.phase == Rig.Phase.RISING
+		if rig.phase == Rig.Phase.RISING:
+			rising = true
+			var forearm: RigidBody3D = rig.get_node("Fore" + rig.brace_side)
+			braced = braced or forearm.get_contact_count() > 0
+			crouched = crouched or (rig.standing_up > 0 and rig.pelvis.position.y < 0.9)
 	print(
 		(
 			"Heavy arms %s | push %.0f | shift %.2f m | roll %.1f deg | recovery %.2f s"
@@ -97,6 +103,7 @@ func check_push(stand, key: Key) -> void:
 	check(rig.balanced, "Failed to settle on both feet")
 	if strong:
 		check(min_height < 0.62 and went_down and rising, "Missing physical fall or rise")
+		check(braced and crouched, "Missing arm support or crouch")
 		check(rig.phase == Rig.Phase.RECOVERED, "Missing recovery")
 	else:
 		check(rig.phase == Rig.Phase.STANDING and not went_down, "Unexpected knockdown")

@@ -27,8 +27,8 @@ var captions: Array[Label] = []
 var outline := ImmediateMesh.new()
 var side_view := false
 var readouts: Array[Label] = []
-var center_mark := MeshInstance3D.new()
-var forecast_mark := MeshInstance3D.new()
+var center_mark: MeshInstance3D
+var forecast_mark: MeshInstance3D
 
 
 func _ready() -> void:
@@ -95,6 +95,8 @@ func build_controls() -> void:
 			child.shadow_enabled = true
 			child.light_energy = 1.15
 			child.directional_shadow_max_distance = 13
+	center_mark = MeshInstance3D.new()
+	forecast_mark = MeshInstance3D.new()
 	marker(center_mark, MINT, .045)
 	marker(forecast_mark, AMBER, .025)
 	forecast_mark.position.y += .01
@@ -117,6 +119,7 @@ func build_controls() -> void:
 	panel.add_child(stack)
 	caption(stack, "DEADWEIGHT", 31, Color.WHITE)
 	caption(stack, "Стенд равновесия  ·  Jolt 3D", 17, MUTED)
+	selection = OptionButton.new()
 	selection.add_item("1   Средняя сборка")
 	selection.add_item("2   Тяжёлые руки · лёгкие ноги")
 	selection.item_selected.connect(select_build)
@@ -136,7 +139,7 @@ func build_controls() -> void:
 		metric(stack, tint)
 	set_view(false)
 	stack.add_child(HSeparator.new())
-	caption(stack, "Контур на полу — площадь опоры", 14, MUTED)
+	caption(stack, "Контур на полу — площадь опоры\n[Tab]  К проверке контакта", 14, MUTED)
 
 
 func push_row(stack: Control, title: String, left: String, right: String, strong: bool) -> void:
@@ -150,6 +153,21 @@ func push_row(stack: Control, title: String, left: String, right: String, strong
 		button.add_theme_stylebox_override("normal", style(Color("#263942"), 6))
 		button.pressed.connect(rig.push_test.bind(direction, strong))
 		row.add_child(button)
+
+
+func switch_stand() -> void:
+	get_tree().change_scene_to_file("res://scenes/ContactStand.tscn")
+
+
+func _input(event: InputEvent) -> void:
+	if (
+		event is InputEventKey
+		and event.pressed
+		and not event.echo
+		and event.physical_keycode == KEY_TAB
+	):
+		get_viewport().set_input_as_handled()
+		switch_stand()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -202,7 +220,7 @@ func show_push() -> void:
 		Rig.Phase.DOWN:
 			status.text = "Приводы отключены"
 		Rig.Phase.RISING:
-			status.text = "Подъём"
+			status.text = "Подъём из приседа" if rig.standing_up > 0 else "Перенос веса"
 		Rig.Phase.RECOVERED:
 			status.text = "Снова на ногах"
 		_:
