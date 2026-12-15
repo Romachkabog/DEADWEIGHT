@@ -1,5 +1,6 @@
 extends "res://scripts/PhysicsStand.gd"
 
+const Hit = preload("res://scripts/GloveHit.gd")
 const GOLD := Color("#ffb541")
 const RED := Color("#ff705d")
 const INK := Color("#111924")
@@ -40,7 +41,7 @@ const ZONES := {
 }
 var actions: Array[Button] = []
 var sparks: Array[MeshInstance3D] = []
-var flare := OmniLight3D.new()
+var flare: OmniLight3D
 
 
 func _ready() -> void:
@@ -91,48 +92,22 @@ func _physics_process(dt: float) -> void:
 		read_glove()
 
 
-# Sum a single manifold on the first impacting tick. The solver already moves both robots.
 func read_glove() -> void:
-	var arm: RigidBody3D = rig.get_node("ForeR")
-	var state := PhysicsServer3D.body_get_direct_state(arm.get_rid())
-	var strongest := 0.0
-	var totals := {}
-	var points := {}
-	for i in state.get_contact_count():
-		var body := state.get_contact_collider_object(i) as RigidBody3D
-		if not body or body.get_parent() != rival:
-			continue
-		var part := rival.hit_zone(body)
-		if part == &"":
-			continue
-		var owner_id := arm.shape_find_owner(state.get_contact_local_shape(i))
-		if arm.shape_owner_get_owner(owner_id).name != &"Glove":
-			continue
-		var normal := state.get_contact_local_normal(i)
-		var strength := absf(state.get_contact_impulse(i).dot(normal))
-		totals[part] = totals.get(part, 0.0) + strength
-		points[part] = state.get_contact_local_position(i)
-	for part in totals:
-		if totals[part] > strongest and totals[part] >= B.MIN_IMPULSE:
-			zone = part
-			strongest = totals[part]
-	if zone != &"":
-		rig.recoil()
-		impact = points[zone]
-		impulse = strongest
-		blocked = rival.guarding and zone in [&"ArmL", &"ArmR"]
-		var raw := impulse * B.DAMAGE_FACTOR
-		if blocked:
-			rival.spend(B.BLOCK_COST)
-		else:
-			rival.stagger = B.STAGGER_TIME
-			rival.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
-		damage = rival.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))
-		recoil_damage = rig.apply_damage(
-			&"ArmR", raw * (B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL)
-		)
-		flash = 0.45
-		flare.global_position = impact + Vector3(0, 0, .24)
+	var hit := Hit.new()
+	if hit.sample(rig, rival):
+		hit.resolve(rig, rival)
+		show_hit(hit)
+
+
+func show_hit(hit: Hit) -> void:
+	zone = hit.zone
+	impulse = hit.impulse
+	damage = hit.damage
+	recoil_damage = hit.recoil_damage
+	blocked = hit.blocked
+	impact = hit.impact
+	flash = 0.45
+	flare.global_position = impact + Vector3(0, 0, .24)
 
 
 func build_stage() -> void:
@@ -161,6 +136,7 @@ func build_stage() -> void:
 	rim.light_energy = 1.11
 	add_child(rim)
 	build_ring()
+	flare = OmniLight3D.new()
 	add_child(flare)
 	flare.omni_range = 1.2
 	flare.light_color = GOLD
@@ -176,6 +152,18 @@ func build_stage() -> void:
 		spark.visible = false
 		add_child(spark)
 		sparks.append(spark)
+
+
+# Give the corner posts and back ropes the same physical bounds as their meshes.
+func solid_block(size: Vector3, pos: Vector3, tint: Color) -> void:
+	block(size, pos, tint)
+	var wall := StaticBody3D.new()
+	wall.position = pos
+	var collider := CollisionShape3D.new()
+	collider.shape = BoxShape3D.new()
+	collider.shape.size = size
+	wall.add_child(collider)
+	add_child(wall)
 
 
 func build_ring() -> void:
@@ -198,11 +186,11 @@ func build_ring() -> void:
 				Color("#47718c")
 			)
 		for i in 3:
-			block(Vector3(.43, .025, .44), Vector3(side * 2.78, .6 + i * .39, -2.36), INK)
-		block(Vector3(.34, 1.9, .35), Vector3(side * 2.78, .93, -2.36), INK)
-		block(Vector3(.4, 1.35, .4), Vector3(side * 2.78, 1.05, -2.36), color.darkened(.42))
+			solid_block(Vector3(.43, .025, .44), Vector3(side * 2.78, .6 + i * .39, -2.36), INK)
+		solid_block(Vector3(.34, 1.9, .35), Vector3(side * 2.78, .93, -2.36), INK)
+		solid_block(Vector3(.4, 1.35, .4), Vector3(side * 2.78, 1.05, -2.36), color.darkened(.42))
 	for i in 4:
-		block(
+		solid_block(
 			Vector3(5.58, .037, .04),
 			Vector3(0, .37 + .39 * i, -2.36),
 			Color("#36404d") if i % 2 else FRAME_COLOR
@@ -309,7 +297,12 @@ func build_controls() -> void:
 	actions.append(action(row, "[Z]  По ногам", punch.bind(false, true), true))
 	guard_button = action(row, "[B]  Блок", toggle_guard)
 	action(row, "[R]  Сброс", reset_pair)
+	action(row, "[M] Спарринг", open_sparring)
 	action(row, "[Tab] Стенд", switch_stand)
+
+
+func open_sparring() -> void:
+	get_tree().change_scene_to_file("res://scenes/Sparring.tscn")
 
 
 func switch_stand() -> void:
@@ -337,6 +330,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				toggle_guard()
 			KEY_R:
 				reset_pair()
+			KEY_M:
+				open_sparring()
 
 
 func report_energy(robot: Rig, label: Label, bar: ProgressBar) -> void:
@@ -385,6 +380,10 @@ func _process(_dt: float) -> void:
 		if zone != &""
 		else ""
 	)
+	update_sparks()
+
+
+func update_sparks() -> void:
 	flare.light_energy = 3.5 * smoothstep(.32, .45, flash)
 	for i in sparks.size():
 		var spark := sparks[i]

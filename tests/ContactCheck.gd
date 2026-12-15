@@ -24,7 +24,7 @@ func press(key: Key) -> void:
 
 
 func run() -> void:
-	var stage = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	var stage = load("res://scenes/ContactStand.tscn").instantiate()
 	root.add_child(stage)
 	current_scene = stage
 	for build in [KEY_1, KEY_2]:
@@ -83,6 +83,7 @@ func run() -> void:
 	await check_guard(stage)
 	await check_legs(stage)
 	await check_heat(stage)
+	await check_debris(stage)
 	press(KEY_TAB)
 	await scene_changed
 	check(current_scene.name == "PhysicsStand", "Balance stand inaccessible")
@@ -187,3 +188,48 @@ func check_heat(stage) -> void:
 		await physics_frame
 	check(not stage.rig.overheated and stage.rig.stamina == 100.0, "Stamina failed to recover")
 	print("Checked overheat and rest")
+
+
+func check_debris(stage) -> void:
+	for case in ["own", "other", "loose", "post", "floor"]:
+		press(KEY_2)
+		for tick in 8:
+			await physics_frame
+		var head: RigidBody3D = stage.rival.get_node("Head")
+		head.max_contacts_reported = 16
+		stage.rival.apply_damage(&"Head", stage.B.HEAD_HP)
+		check(stage.rival.hit_zone(head) == &"", "Detached head still scores damage")
+		var target: RigidBody3D = stage.rival.torso
+		var origin := target.global_position + Vector3.UP * 0.68
+		var velocity := Vector3.DOWN * 10.0
+		match case:
+			"other", "loose":
+				target = stage.rig.get_node("Head")
+				if case == "loose":
+					stage.rig.apply_damage(&"Head", stage.B.HEAD_HP)
+				origin = target.global_position + Vector3.UP * 0.8
+			"post":
+				origin = Vector3(2.78, 1.05, -1.30)
+				velocity = Vector3.FORWARD * 16.0
+			"floor":
+				origin = Vector3(2.2, 1.45, 0)
+		head.global_position = origin
+		head.linear_velocity = velocity
+		var touched := false
+		for tick in 40:
+			await physics_frame
+			var state := PhysicsServer3D.body_get_direct_state(head.get_rid())
+			for i in state.get_contact_count():
+				var body := state.get_contact_collider_object(i)
+				if case in ["post", "floor"]:
+					touched = (
+						body is StaticBody3D and (case == "floor" or head.global_position.y > 0.5)
+					)
+				else:
+					touched = body == target
+				if touched:
+					break
+			if touched:
+				break
+		check(touched, "Detached head passed through " + case)
+	print("Checked detached head against both robots, debris, a post and the floor")

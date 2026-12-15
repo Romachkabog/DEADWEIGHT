@@ -74,8 +74,8 @@ const SHOCK_PER_IMPULSE := 1.0 / 44.0
 const MAX_SHOCK := 0.23
 
 # Rates are per second. Blocking spends energy on impact.
-const ARM_HP := 25
-const HEAVY_ARM_HP := 44
+const ARM_HP := 46
+const HEAVY_ARM_HP := 80
 const LEG_HP := 22
 const LIGHT_LEG_HP := 14
 const BLOCK_DAMAGE := 0.30
@@ -89,3 +89,28 @@ const REGEN_RATE := 26.0
 const OVERHEAT := 15.0
 const HOT_RATE := 0.50
 const WORN_RATE := 0.70
+
+# Sparring. Foot offsets in metres, gait period in seconds.
+const GAIT_TIME := 0.76
+const STRIDE_LENGTH := 0.105
+const STRIDE_LIFT := 0.072
+const AIM_INWARD := 0.42
+const TURN_GAIN := 580.0
+const TURN_DAMP := 86.0
+const TURN_LIMIT := 190.0
+const OPENING_DISTANCE := 2.45
+const ATTACK_DISTANCE := 1.16
+const RETREAT_DISTANCE := 0.96
+const REACTION_MIN := 0.08
+const REACTION_MAX := 0.16
+const BLOCK_CHANCE := 0.53
+const GUARD_TIME := 0.44
+const COUNTER_CHANCE := 0.6
+const RESUME_STAMINA := 64.0
+const HEAD_SHOCK := 5.0
+const BODY_SHOCK := 12.0
+const ROUND_SECONDS := 45.0
+const COUNT_LIMIT := 10.0
+const DOUBLE_WINDOW := 0.15
+const KNOCKDOWN_POINTS := 10
+const TKO_LIMIT := 3

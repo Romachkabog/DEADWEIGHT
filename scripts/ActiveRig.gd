@@ -3,6 +3,11 @@ const B = preload("res://scripts/BalanceConfig.gd")
 const Shell = preload("res://scripts/BoxerShell.gd")
 var shell: Shell
 
+const FLOOR_LAYER := 1
+const GOLD_LAYER := 2
+const RED_LAYER := 4
+const DEBRIS_LAYER := 8
+
 enum Phase { STANDING, FALLING, DOWN, RISING, RECOVERED }
 
 @export var opponent := false
@@ -17,6 +22,14 @@ var release_reach := 0.0
 var extension := 0.0
 var attacking := false
 var sparring := false
+var dueling := false
+var hand := "R"
+var connected := false
+var stride := 0.0
+var gait := 0.0
+var heading := 0.0
+var recovery_delay := B.REST_TIME
+var on_back := false
 var stagger := 0.0
 var shock := 0.0
 var hp := {}
@@ -99,8 +112,8 @@ func body(id: String, kg: float, pos: Vector3, size: Vector3) -> RigidBody3D:
 	part.can_sleep = false
 	part.linear_damp = B.LINEAR_DAMP
 	part.angular_damp = B.ANGULAR_DAMP
-	part.collision_layer = 4 if opponent else 2
-	part.collision_mask = 3 if opponent else 5
+	part.collision_layer = RED_LAYER if opponent else GOLD_LAYER
+	part.collision_mask = FLOOR_LAYER | DEBRIS_LAYER | (GOLD_LAYER if opponent else RED_LAYER)
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
 	shape.shape.size = size
@@ -156,7 +169,10 @@ func drive_waist(reach: float) -> void:
 	var target := Basis.from_euler(
 		Vector3(
 			clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN),
-			(-0.19 if low_target else B.TWIST) * reach - 0.105 * windup,
+			(
+				((-0.19 if low_target and not dueling else B.TWIST) * reach - 0.105 * windup)
+				* (1 if hand == "R" else -1)
+			),
 			targets["Torso"]
 		)
 	)
@@ -169,12 +185,18 @@ func drive_waist(reach: float) -> void:
 	for side in shoulders:
 		var arm: RigidBody3D = get_node("Arm" + side)
 		var across := (0.59 if side == "R" else -0.59) if guarding else 0.0
+		if dueling and not guarding and upright():
+			var aiming := smoothstep(0.0, 0.55, reach) if side == hand and attacking else 0.0
+			across = (1 if side == "R" else -1) * lerpf(-0.45, B.AIM_INWARD, aiming)
 		var goal := Basis.from_euler(Vector3(0, across, targets["Arm" + side] - targets["Torso"]))
 		servo(
 			shoulders[side],
 			torso.basis.inverse() * arm.basis,
 			goal,
-			B.DRIVE_GAIN * drive_rate(arm.name)
+			(
+				(B.PUNCH_GAIN if dueling and side == hand and attacking else B.DRIVE_GAIN)
+				* drive_rate(arm.name)
+			)
 		)
 
 
@@ -208,8 +230,8 @@ func build_side(side: String, sign_z: float) -> void:
 	fore.add_child(glove)
 	fore.max_contacts_reported = 16
 	shell.arm(arm, fore, sign_z, width)
-	if opponent:
-		var joint := ball_drive(torso, arm, shoulder, Vector3(0.35, 1.3, 1.45))
+	if opponent or dueling:
+		var joint := ball_drive(torso, arm, shoulder, Vector3(0.35, 1.3, 2.45 if dueling else 1.45))
 		shoulders[side] = joint
 	else:
 		connect_parts(torso, arm, shoulder, -0.9, 2.4)
@@ -251,6 +273,13 @@ func reset(use_heavy: bool) -> void:
 	guarding = false
 	bodies.clear()
 	phase = Phase.STANDING
+	on_back = false
+	hand = "R"
+	connected = false
+	stride = 0
+	gait = 0
+	heading = 0
+	recovery_delay = B.REST_TIME
 	stamina = 100.0
 	regen_delay = 0.0
 	capacity = {&"Head": B.HEAD_HP, &"Torso": B.TORSO_HP}
@@ -344,14 +373,13 @@ func apply_damage(zone: StringName, amount: float) -> int:
 	if hp[zone] == 0:
 		if LINKS.has(zone):
 			detach(zone)
-		if zone == &"ArmR" and attacking:
+		if zone == StringName("Arm" + hand) and attacking:
 			attacking = false
 			windup = 0.0
 			low_target = false
 		if zone in [&"Head", &"Torso", &"LegL", &"LegR"]:
 			disabled = true
-			change_phase(Phase.FALLING)
-			set_drives(false)
+			knock_down()
 		if not can_guard():
 			guarding = false
 	return damage
@@ -376,8 +404,9 @@ func detach(zone: StringName) -> void:
 	for link in chain:
 		var part: RigidBody3D = get_node(NodePath(link))
 		bodies.erase(part)
-		part.collision_layer = 8
-		part.collision_mask = 1
+		part.collision_layer = DEBRIS_LAYER
+		part.collision_mask = FLOOR_LAYER | GOLD_LAYER | RED_LAYER | DEBRIS_LAYER
+		part.continuous_cd = true
 		part.can_sleep = true
 
 
@@ -394,6 +423,20 @@ func set_drives(enabled: bool) -> void:
 		waist.set("angular_motor_%s/enabled" % axis, enabled)
 		for joint in shoulders.values():
 			joint.set("angular_motor_%s/enabled" % axis, enabled)
+
+
+func knock_down() -> void:
+	recovery_time = 0
+	stable_time = 0
+	stride = 0
+	stagger = 0
+	# Worn legs, head damage and low reserves delay the first attempt.
+	recovery_delay = B.REST_TIME
+	if dueling:
+		recovery_delay += (1.0 - stamina / 100.0) * 1.5 + (1.0 - float(hp.Head) / capacity.Head)
+		recovery_delay += 1.0 - float(hp.LegL + hp.LegR) / (capacity.LegL + capacity.LegR)
+	change_phase(Phase.FALLING)
+	set_drives(false)
 
 
 func change_phase(next: Phase) -> void:
@@ -414,9 +457,7 @@ func update_balance(dt: float) -> void:
 	match phase:
 		Phase.STANDING, Phase.RECOVERED:
 			if pelvis.basis.y.y < B.FALL_COS:
-				recovery_time = 0
-				change_phase(Phase.FALLING)
-				set_drives(false)
+				knock_down()
 		Phase.FALLING:
 			if (
 				pelvis.position.y < 0.7
@@ -424,14 +465,25 @@ func update_balance(dt: float) -> void:
 			):
 				change_phase(Phase.DOWN)
 		Phase.DOWN:
-			if not disabled and phase_time >= B.REST_TIME:
+			if not disabled and phase_time >= recovery_delay:
+				on_back = dueling and pelvis.basis.x.y > 0.6
 				brace_side = "R" if pelvis.basis.y.z > 0 else "L"
+				if hp["Arm" + brace_side] == 0:
+					brace_side = "L" if brace_side == "R" else "R"
 				standing_up = 0
 				change_phase(Phase.RISING)
 				set_drives(true)
 		Phase.RISING:
+			if dueling and pelvis.basis.x.y > 0.75:
+				on_back = true
 			if (
 				standing_up > 0
+				or (
+					dueling
+					and pelvis.basis.y.y > 0.94
+					and phase_time > 1.0
+					and (forward_foot.get_contact_count() or rear_foot.get_contact_count())
+				)
 				or (
 					pelvis.basis.y.y > 0.98
 					and forward_foot.get_contact_count()
@@ -441,6 +493,10 @@ func update_balance(dt: float) -> void:
 				standing_up += dt
 			if stable_time >= B.STABLE_TIME:
 				change_phase(Phase.RECOVERED)
+
+
+func hand_planted(side: String) -> bool:
+	return hp["Arm" + side] > 0 and get_node("Fore" + side).get_contact_count() > 0
 
 
 func stabilize() -> void:
@@ -456,9 +512,21 @@ func stabilize() -> void:
 		if (
 			not forward_foot.get_contact_count()
 			and not rear_foot.get_contact_count()
-			and not get_node("Fore" + brace_side).get_contact_count()
+			and not hand_planted(brace_side)
+			and not (on_back and hand_planted("L" if brace_side == "R" else "R"))
 		):
 			return
+	if (
+		dueling
+		and upright()
+		and (forward_foot.get_contact_count() or rear_foot.get_contact_count())
+	):
+		var turn := wrapf(heading - pelvis.rotation.y, -PI, PI)
+		torque.y = clampf(
+			turn * B.TURN_GAIN - pelvis.angular_velocity.y * B.TURN_DAMP,
+			-B.TURN_LIMIT,
+			B.TURN_LIMIT
+		)
 	pelvis.apply_torque(torque)
 
 
@@ -489,25 +557,36 @@ func aim(reach: float) -> void:
 	var advance := smoothstep(0, 1, progress) * step_length
 	for side in ["L", "R"]:
 		var front: bool = side == "R"
-		var stretch := reach if front else 0.0
+		var stretch := reach if side == hand else 0.0
 		var guard := 1.88 if heavy else 2.12
-		var draw := windup if front else 0.0
+		var draw := windup if side == hand else 0.0
 		var upper := 2.03 if high_target else 1.46
 		var forearm := 2.07 if high_target else 1.68
 		if low_target:
 			upper = 0.82
 			forearm = 0.89
 		targets["Arm" + side] = upper * stretch - draw * 0.17
-		var arc := 0.76 * sin(PI * stretch) if high_target else 0.0
+		var arc := (
+			(0.76 if high_target else (0.47 if dueling and not low_target else 0.0))
+			* sin(PI * stretch)
+		)
 		targets["Fore" + side] = minf(
 			lerpf(guard, forearm, stretch) + arc - draw * 0.17, targets["Arm" + side] + guard
 		)
+		if dueling:
+			var tuck_elbow := (0.4 if heavy else 0.32) * (1.0 - stretch)
+			targets["Arm" + side] -= tuck_elbow
+			targets["Fore" + side] -= tuck_elbow
 		if guarding:
 			targets["Arm" + side] = 1.12
 			targets["Fore" + side] = 2.94
 		if phase == Phase.RISING:
 			var brace := tuck * smoothstep(0, 0.42, phase_time)
-			if side == brace_side:
+			if on_back:
+				# Plant both hands behind the trunk until the soles take over.
+				targets["Arm" + side] = -1.02 * brace
+				targets["Fore" + side] = lerpf(guard, -0.75, brace)
+			elif side == brace_side:
 				targets["Arm" + side] = -0.36 * brace
 				targets["Fore" + side] = lerpf(guard, 0.55, brace)
 			else:
@@ -519,6 +598,10 @@ func aim(reach: float) -> void:
 			- (0.34 if low_target else 0.26) * tuck
 			- (B.LIFT * sin(PI * progress) if front else 0.0)
 		)
+		if dueling and stride != 0:
+			var cycle := gait + (0.0 if front else PI)
+			x -= cos(cycle) * stride * B.STRIDE_LENGTH
+			height -= maxf(0.0, sin(cycle)) * absf(stride) * B.STRIDE_LIFT
 		var dx := (
 			x
 			- (
@@ -583,7 +666,10 @@ func measure() -> void:
 	foot_x = forward_foot.position.x - start_x
 
 
-func begin_attack(high: bool, low: bool) -> void:
+func begin_attack(high: bool, low: bool, side := "R") -> void:
+	hand = side
+	connected = false
+	guarding = false
 	high_target = high
 	low_target = low
 	attacking = true
@@ -597,6 +683,7 @@ func can_hit() -> bool:
 	# Leave a short contact window for the physical arm to catch up with its target.
 	return (
 		attacking
+		and not connected
 		and extension > 0.0
 		and (release_time < 0 or strike_time - release_time <= B.CONTACT_HOLD)
 	)
@@ -611,7 +698,7 @@ func recoil() -> void:
 func attack_motion(dt: float) -> float:
 	if not attacking:
 		return 0.0
-	strike_time += dt * drive_rate(&"ArmR")
+	strike_time += dt * drive_rate(StringName("Arm" + hand))
 	var t := strike_time - B.DRAW - (0.24 if low_target else 0.0)
 	var duration := B.HEAVY_EXTENSION if heavy else B.EXTENSION
 	windup = smoothstep(0, B.DRAW, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
@@ -669,6 +756,8 @@ func _physics_process(dt: float) -> void:
 			step_length = clampf(
 				predicted - start_x + velocity * B.STEP_TIME * B.STEP_LEAD, B.STEP_MIN, B.STEP_MAX
 			)
+	if dueling and stride != 0:
+		gait = fmod(gait + dt * TAU / B.GAIT_TIME, TAU)
 	aim(reach)
 	drive_waist(reach)
 	if stagger > 0:
@@ -684,7 +773,7 @@ func _physics_process(dt: float) -> void:
 			- (a.basis.inverse() * b.basis).get_euler().z
 		)
 		var gain := B.DRIVE_GAIN
-		if sparring and b.name in [&"ArmR", &"ForeR"]:
+		if sparring and zones[b.name] == StringName("Arm" + hand):
 			gain = B.PUNCH_GAIN
 		var efficiency := drive_rate(zones[b.name])
 		motor.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, B.DRIVE_LIMIT * efficiency)
