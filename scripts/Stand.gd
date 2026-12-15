@@ -1,6 +1,6 @@
 extends Node3D
 @onready var rig = $RobotRig
-var info := Label.new()
+var info: Label
 var selection := OptionButton.new()
 
 func block(size: Vector3, pos: Vector3, tint: Color) -> void:
@@ -15,6 +15,10 @@ func block(size: Vector3, pos: Vector3, tint: Color) -> void:
 	add_child(model)
 
 func _ready() -> void:
+	build_stage()
+	build_controls()
+
+func build_stage() -> void:
 	block(Vector3(15,.16,10),Vector3(0,-.09,0),Color("#253236"))
 	for i in range(-10,11):
 		block(Vector3(.012,.006,5),Vector3(i*.4,-.005,0),Color("#526266"))
@@ -34,6 +38,8 @@ func _ready() -> void:
 	fill.light_color = Color("#82bbc5")
 	fill.light_energy = .95
 	add_child(fill)
+
+func build_controls() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	var panel := PanelContainer.new()
@@ -53,6 +59,7 @@ func _ready() -> void:
 	button.text = "Промах / повторить   [R]"
 	button.pressed.connect(rig.strike)
 	box.add_child(button)
+	info = Label.new()
 	box.add_child(info)
 
 func select_build(index: int) -> void:
