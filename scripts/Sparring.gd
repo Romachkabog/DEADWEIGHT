@@ -8,7 +8,11 @@ const Phase = Referee.Phase
 const Walk = preload("res://scripts/CornerWalk.gd")
 var walk: Walk
 var gong: AudioStreamPlayer
-const NAMES := ["Янтарь", "Рубин"]
+const DEFAULT_NAMES := ["Янтарь", "Рубин"]
+const Garage = preload("res://scripts/Garage.gd")
+var names := DEFAULT_NAMES.duplicate()
+var garage: Garage
+var garage_button: Button
 const Loadout = preload("res://scripts/ChipLoadout.gd")
 const CornerUI = preload("res://scripts/CornerPanel.gd")
 const Card = preload("res://scripts/ScoreCard.gd")
@@ -111,7 +115,11 @@ func reset_ring(plans: Array = []) -> void:
 	for i in 2:
 		var robot := bots[i]
 		robot.position = Vector3((i - 0.5) * B.OPENING_DISTANCE, 0, 0)
-		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {})
+		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {}, loadouts[i].kit)
+		names[i] = robot.kit.title if not robot.kit.title.is_empty() else DEFAULT_NAMES[i]
+		var label: Label = panels[i].nameplate
+		label.text = names[i].to_upper()
+		label.tooltip_text = names[i]
 
 
 func start_bout(bout_seed: int) -> void:
@@ -127,7 +135,9 @@ func start_brains() -> void:
 	brains = []
 	for i in 2:
 		var chip: Program = loadouts[i].make_chip(installed[i])
-		brains.append(Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip))
+		brains.append(
+			Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip, bots[i].kit.clock())
+		)
 	history.append(brains)
 	if sounds:
 		sounds.play(RingAudio.Cue.READY, -10)
@@ -143,6 +153,12 @@ func start_walk() -> void:
 		brains[i].guard_time = 0
 
 
+func show_decision() -> void:
+	scorecard.display(judge.records, names)
+	if sounds:
+		sounds.announce(judge.winner, names)
+
+
 func finish_walk() -> void:
 	judge.after_walk()
 	for bot in bots:
@@ -150,7 +166,7 @@ func finish_walk() -> void:
 	var panel: Control
 	if judge.phase == Phase.FINISHED:
 		keys.show()
-		scorecard.display(judge.records)
+		show_decision()
 		stats_button.show()
 		panel = scorecard
 	else:
@@ -216,7 +232,7 @@ func _physics_process(dt: float) -> void:
 		start_walk()
 		return
 	if judge.phase == Phase.FINISHED:
-		scorecard.display(judge.records)
+		show_decision()
 		stats_button.show()
 	for i in 2:
 		if judge.phase == Phase.FIGHT:
@@ -255,10 +271,10 @@ func resolve_impacts() -> void:
 		landed[i] += 1
 		last_time = 1.2
 		last_hit = (
-			"%s  ·  %s  −%d" % [NAMES[i], "Блок" if hit.blocked else ZONES[hit.zone], hit.damage]
+			"%s  ·  %s  −%d" % [names[i], "Блок" if hit.blocked else ZONES[hit.zone], hit.damage]
 		)
 		if hit.zone != &"Torso" and other.hp[hit.zone] == 0:
-			last_hit = "%s  ·  Отрыв  ·  %s" % [NAMES[1 - i], ZONES[hit.zone]]
+			last_hit = "%s  ·  Отрыв  ·  %s" % [names[1 - i], ZONES[hit.zone]]
 		if (
 			other.upright()
 			and (
@@ -277,7 +293,8 @@ func build_controls() -> void:
 		var board := panel_at(layer, Vector2(18 if i == 0 else 846, 18), 236)
 		var heading := HBoxContainer.new()
 		board.add_child(heading)
-		var title := caption(heading, NAMES[i].to_upper(), 19, tint)
+		var title := caption(heading, names[i].to_upper(), 19, tint)
+		title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var drops := caption(heading, "", 13, WHITE)
 		var setup := caption(board, "", 13, Color("#b4c5d5"))
@@ -299,6 +316,7 @@ func build_controls() -> void:
 		panels.append(
 			{
 				"panel": board.get_parent(),
+				"nameplate": title,
 				"drops": drops,
 				"setup": setup,
 				"chip": chip_status,
@@ -335,15 +353,16 @@ func build_controls() -> void:
 	keys.alignment = BoxContainer.ALIGNMENT_CENTER
 	keys.add_theme_constant_override("separation", 7)
 	layer.add_child(keys)
-	build_buttons.append(action(keys, "[1/2] Янтарь", toggle_build.bind(0)))
-	build_buttons.append(action(keys, "[3] Рубин", toggle_build.bind(1)))
+	garage_button = action(keys, "[G] Гараж", open_garage, true)
+	build_buttons.append(action(keys, "[1/2] Левый", toggle_build.bind(0)))
+	build_buttons.append(action(keys, "[3] Правый", toggle_build.bind(1)))
 	editor_button = action(keys, "[C] Чипы", open_editor)
 	length_button = action(keys, "[T] %d с" % B.ROUND_SECONDS, cycle_duration)
 	stats_button = action(keys, "[I] Итоги", toggle_stats)
 	stats_button.hide()
-	start_button = action(keys, "[Пробел] Начать бой", start_pressed, true)
+	start_button = action(keys, "[Пробел] Бой", start_pressed, true)
 	action(keys, "[R] Сброс", prepare)
-	action(keys, "[M] Вручную", manual)
+	action(keys, "[M] Удар", manual)
 	action(keys, "[Tab] Баланс", switch_stand)
 	scorecard = Card.new()
 	layer.add_child(scorecard)
@@ -354,12 +373,40 @@ func build_controls() -> void:
 	layer.add_child(editor)
 	editor.applied.connect(apply_programs)
 	editor.cancelled.connect(close_editor)
+	garage = Garage.new()
+	layer.add_child(garage)
+	garage.cancelled.connect(close_garage)
+	garage.applied.connect(apply_garage)
+
+
+func open_garage() -> void:
+	if setup_allowed():
+		garage.open(loadouts, bots, save_path)
+
+
+func close_garage() -> void:
+	garage.hide()
+	garage.pair = []
+
+
+func apply_garage(pair: Array, edit_chip: bool) -> void:
+	var err := Loadout.save_pair(pair, save_path)
+	if err != OK:
+		garage.status.text = "Ошибка записи. " + error_string(err)
+		return
+	var index := garage.selected
+	loadouts = pair
+	close_garage()
+	prepare()
+	if edit_chip:
+		open_editor()
+		editor.select_robot(index)
 
 
 func refresh_programs() -> void:
 	for i in 2:
 		var chip: Program = loadouts[i].make_chip(installed[i])
-		var extra := roundi(chip.delay() * 1000)
+		var extra := roundi(chip.delay(bots[i].kit.clock()) * 1000)
 		var summary := "%s  ·  %d МГц" % [Loadout.chip_name(installed[i]), chip.load_mhz()]
 		if extra > 0:
 			summary += "  +%d мс" % extra
@@ -403,26 +450,32 @@ func toggle_stats() -> void:
 func _input(event: InputEvent) -> void:
 	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
-	if editor and editor.visible:
+	if (editor and editor.visible) or (garage and garage.visible):
 		if (
 			event is InputEventKey
 			and event.pressed
 			and not event.echo
 			and event.physical_keycode == KEY_ESCAPE
 		):
-			close_editor()
+			if garage.visible:
+				close_garage()
+			else:
+				close_editor()
 			get_viewport().set_input_as_handled()
 		return
 	super(event)
 
 
 func setup_allowed() -> bool:
-	return not editor.visible and judge.phase in [Phase.READY, Phase.FINISHED]
+	return (
+		not garage.visible and not editor.visible and judge.phase in [Phase.READY, Phase.FINISHED]
+	)
 
 
 func toggle_build(i: int) -> void:
 	if setup_allowed():
-		builds[i] = not builds[i]
+		builds[i] = not bots[i].heavy
+		loadouts[i].kit = null
 		prepare()
 
 
@@ -436,7 +489,13 @@ func manual() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if editor.visible or not event is InputEventKey or not event.pressed or event.echo:
+	if (
+		editor.visible
+		or garage.visible
+		or not event is InputEventKey
+		or not event.pressed
+		or event.echo
+	):
 		return
 	if judge.phase == Phase.RETURNING:
 		return
@@ -445,12 +504,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			advance_round()
 		return
 	match event.physical_keycode:
+		KEY_G:
+			open_garage()
 		KEY_T:
 			cycle_duration()
 		KEY_I:
 			toggle_stats()
 		KEY_1, KEY_2:
 			if setup_allowed():
+				loadouts[0].kit = null
 				select_build(int(event.physical_keycode == KEY_2))
 		KEY_3:
 			toggle_build(1)
@@ -469,7 +531,7 @@ func update_panel(i: int) -> void:
 	var board := panels[i]
 	# Clear the sides of the frame before the boxers reach their corners.
 	board.panel.modulate.a = 1.0 - smoothstep(0.0, 0.65, walk.elapsed) if walk else 1.0
-	board.setup.text = "Тяжёлые руки · Лёгкие ноги" if bot.heavy else "Средняя сборка"
+	board.setup.text = "%.1f кг   ·   ЦПУ %d МГц" % [bot.kit.total(), bot.kit.clock()]
 	board.chip.text = board.summary
 	if judge.phase == Phase.FIGHT:
 		var ai := brains[i]
@@ -502,16 +564,15 @@ func update_board() -> void:
 	stats_button.text = "[I] Скрыть" if scorecard.visible else "[I] Итоги"
 	var clock_seconds := ceili(judge.remaining)
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
+	garage_button.disabled = not setup_allowed()
 	editor_button.disabled = not setup_allowed()
 	start_button.disabled = not setup_allowed()
-	start_button.text = (
-		"[Пробел] Реванш" if judge.phase == Phase.FINISHED else "[Пробел] Начать бой"
-	)
+	start_button.text = ("[Пробел] Реванш" if judge.phase == Phase.FINISHED else "[Пробел] Бой")
 	callout.add_theme_color_override("font_color", WHITE)
 	result.text = ""
 	match judge.phase:
 		Phase.READY:
-			callout.text = "Настройте чипы [C] или нажмите пробел"
+			callout.text = "Гараж [G]    ·    Чипы [C]    ·    Бой [Пробел]"
 			result.text = (
 				"%d раунда по %d с  ·  Перерыв %d с"
 				% [B.ROUNDS, judge.round_seconds, B.CORNER_SECONDS]
@@ -527,18 +588,23 @@ func update_board() -> void:
 			result.text = "По углам" if judge.round_number < B.ROUNDS else "Решение судей"
 		Phase.COUNT:
 			var index := 0 if judge.clocks[0] >= judge.clocks[1] else 1
-			var down_name: String = "Оба бойца" if judge.double_down else NAMES[index]
+			var down_name: String = "Оба бойца" if judge.double_down else names[index]
 			callout.text = (
 				"Нокдаун  ·  %s  ·  %d / 10" % [down_name, mini(10, floori(judge.elapsed))]
 			)
 			result.text = last_hit if last_time > 0 else "Время раунда остановлено"
 			if judge.counted[0] and judge.counted[1] and not judge.double_down:
 				callout.text = (
-					"Янтарь   %d / 10      Рубин   %d / 10"
-					% [floori(judge.clocks[0]), floori(judge.clocks[1])]
+					"%s   %d / 10      %s   %d / 10"
+					% [
+						names[0].left(9),
+						floori(judge.clocks[0]),
+						names[1].left(9),
+						floori(judge.clocks[1])
+					]
 				)
 		Phase.FINISHED:
-			callout.text = "Ничья" if judge.winner == -1 else "Победитель — " + NAMES[judge.winner]
+			callout.text = "Ничья" if judge.winner == -1 else "Победитель — " + names[judge.winner]
 			if judge.winner >= 0:
 				callout.add_theme_color_override("font_color", GOLD if judge.winner == 0 else RED)
 			result.text = judge.verdict + ("  ·  10 / 10" if judge.elapsed >= B.COUNT_LIMIT else "")

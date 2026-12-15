@@ -143,8 +143,8 @@ func load_mhz() -> int:
 	return total
 
 
-func delay() -> float:
-	return maxi(0, load_mhz() - B.CPU_CLOCK_MHZ) * B.THROTTLE_PER_MHZ
+func delay(clock := B.CPU_CLOCK_MHZ) -> float:
+	return maxi(0, load_mhz() - clock) * B.THROTTLE_PER_MHZ
 
 
 func matches(sensor: Sensor, bot: Rig, foe: Rig, distance: float) -> bool:

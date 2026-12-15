@@ -1,0 +1,261 @@
+extends "res://scripts/TacticsPanel.gd"
+
+signal applied(pair: Array, edit_chip: bool)
+signal cancelled
+
+const Kit = preload("res://scripts/RobotKit.gd")
+const Preview = preload("res://scripts/KitPreview.gd")
+const BASE := Color("#192e3d")
+const EDGE := Color("#35505f")
+const DEFAULTS := ["Янтарь", "Рубин"]
+var pair: Array
+var selected := 0
+var part := 0
+var path: String
+var archive: Array = []
+var confirm_action := ""
+var tabs: Array[Button] = []
+var slots: Array[Dictionary] = []
+var options: Array[Dictionary] = []
+var metrics: Array[Label] = []
+var preview := Preview.new()
+var callsign := LineEdit.new()
+var library := OptionButton.new()
+var part_title: Label
+var status: Label
+var chip: Button
+var hint: Label
+var load_button: Button
+var remove_button: Button
+var kit: Kit:
+	get:
+		return pair[selected].kit
+
+
+func _draw() -> void:
+	draw_rect(Rect2(0, 0, 1100, 680), Color("#09111b"))
+	draw_style_box(box(Color("#101e29"), EDGE, 12), Rect2(18, 16, 1064, 648))
+	for y in [84, 564]:
+		draw_line(Vector2(38, y), Vector2(1062, y), EDGE, 1)
+	for i in 3:
+		draw_line(Vector2(43 + i * 10, 66), Vector2(55 + i * 10, 36), GOLD, 6)
+	draw_style_box(box(INK, EDGE, 8), Rect2(306, 99, 445, 424))
+	draw_style_box(box(BASE, EDGE, 8), Rect2(765, 369, 296, 178))
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	label("ГАРАЖ", Rect2(89, 28, 155, 44), 25)
+	label("ИМЯ", Rect2(306, 34, 58, 34), 13, MUTED)
+	callsign.max_length = 16
+	callsign.add_theme_stylebox_override("normal", box(INK, EDGE))
+	callsign.text_changed.connect(rename_robot)
+	place(callsign, Rect2(360, 30, 273, 40))
+	label("УГОЛ", Rect2(701, 32, 63, 38), 13, MUTED)
+	for i in 2:
+		tabs.append(
+			button(DEFAULTS[i].to_upper(), Rect2(765 + 152 * i, 30, 144, 40), show_profile.bind(i))
+		)
+	label("УЗЛЫ", Rect2(41, 95, 98, 28), 13, MUTED)
+	label("МОДЕЛЬ", Rect2(170, 95, 120, 28), 13, MUTED)
+	for i in Kit.LABELS.size():
+		var y := 128 + i * 42
+		var cell := button("", Rect2(39, y, 254, 38), pick_slot.bind(i))
+		var title := label(Kit.LABELS[i], Rect2(49, y, 114, 38), 14)
+		var value := label("", Rect2(170, y, 120, 38), 14, MUTED)
+		slots.append({"button": cell, "title": title, "value": value})
+	place(preview, Rect2(308, 101, 441, 420))
+	var help := label(
+		"Вращение мышью    ·    Колесо — масштаб    ·    2× — сброс",
+		Rect2(304, 525, 449, 25),
+		13,
+		MUTED
+	)
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	part_title = label("", Rect2(768, 94, 300, 31), 19, MINT)
+	for i in 2:
+		var col := label(["ЦЕХ", "ЛИГА"][i], Rect2(765 + i * 151, 127, 144, 22), 13, MUTED)
+		col.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for i in 6:
+		var x := 765 + 151 * (i % 2)
+		var y := 154 + 60 * floori(i / 2.0)
+		var cell := button("", Rect2(x, y, 145, 54), pick_model.bind(i))
+		var title := label("", Rect2(x + 10, y + 3, 130, 25), 15)
+		var info := label("", Rect2(x + 10, y + 26, 134, 23), 12, MUTED)
+		options.append({"button": cell, "title": title, "info": info})
+	hint = label("", Rect2(767, 333, 300, 34), 13, MUTED)
+	var captions := ["Масса", "Прочность", "Частота ЦПУ", "Темп шага", "Удар Л / П"]
+	for i in captions.size():
+		label(captions[i], Rect2(780, 377 + i * 25, 130, 24), 14, MUTED)
+		var stat := label("", Rect2(898, 377 + i * 25, 148, 24), 14)
+		stat.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		metrics.append(stat)
+	chip = button("", Rect2(777, 505, 272, 33), accept_build.bind(true))
+	library.fit_to_longest_item = false
+	library.item_selected.connect(select_record)
+	place(library, Rect2(40, 581, 242, 39))
+	button("Записать", Rect2(290, 581, 100, 39), store_record)
+	load_button = button("Загрузить", Rect2(398, 581, 104, 39), load_record)
+	remove_button = button("Удалить", Rect2(510, 581, 96, 39), delete_record)
+	button("Отмена  [Esc]", Rect2(728, 581, 132, 39), cancelled.emit)
+	paint(button("На ринг", Rect2(868, 581, 193, 39), accept_build.bind(false)), MINT, INK)
+	status = label("", Rect2(40, 625, 1014, 28), 14, MUTED)
+	hide()
+
+
+func open(profiles: Array, bots: Array, file: String) -> void:
+	path = file + ".garage"
+	pair = [profiles[0].copy(), profiles[1].copy()]
+	for i in 2:
+		pair[i].kit = bots[i].kit.copy()
+	archive.clear()
+	archive.resize(10)
+	if FileAccess.file_exists(path):
+		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if raw is Array and raw.size() == 10:
+			for i in 10:
+				var entry := Loadout.decode(raw[i])
+				if entry and entry.kit:
+					archive[i] = entry
+	show()
+	refresh_library(0)
+	show_profile(0)
+
+
+func rename_robot(value: String) -> void:
+	kit.title = value.strip_edges()
+	cancel_confirmation()
+
+
+func show_profile(index: int) -> void:
+	selected = index
+	for i in 2:
+		var tint := GOLD if i == 0 else RED
+		paint(tabs[i], tint if i == index else BASE, INK if i == index else MUTED)
+	callsign.placeholder_text = DEFAULTS[selected]
+	callsign.text = kit.title
+	pick_model(kit.models[part])
+
+
+func pick_slot(index: int) -> void:
+	part = index
+	refresh()
+	preview.highlight(index)
+
+
+func pick_model(index: int) -> void:
+	kit.models[part] = index
+	refresh()
+	preview.build(kit, selected == 1, part)
+
+
+func mark(cell: Dictionary, active: bool) -> void:
+	var color := GOLD if selected == 0 else RED
+	paint(cell.button, BASE, TEXT)
+	cell.button.add_theme_stylebox_override(
+		"normal", box(Color("#273c46") if active else BASE, color if active else EDGE)
+	)
+	cell.title.add_theme_color_override("font_color", color if active else TEXT)
+
+
+func refresh() -> void:
+	cancel_confirmation()
+	for i in slots.size():
+		mark(slots[i], part == i)
+		slots[i].value.text = kit.label(i)
+		slots[i].button.tooltip_text = Kit.CLASSES[floori(kit.models[i] / 2.0)]
+	part_title.text = Kit.LABELS[part].to_upper()
+	for i in options.size():
+		var cell := options[i]
+		var type: int = Kit.TYPE[part]
+		cell.title.text = Kit.MODELS[type][i]
+		cell.info.text = "%s кг   ·   %d HP" % [str(Kit.KG[type][i]), Kit.HP[type][i]]
+		cell.button.tooltip_text = (
+			Kit.CLASSES[floori(i / 2.0)] + ("  /  Цех" if i % 2 == 0 else "  /  Лига")
+		)
+		mark(cell, kit.models[part] == i)
+	var right := part % 2
+	var detail: String = [
+		"%d МГц" % kit.clock(),
+		"Рама и таз",
+		"Привод %d%%" % roundi(100 * kit.speed(part)),
+		"Разгон %.2f с" % kit.duration(right),
+		"Привод %d%%" % roundi(100 * kit.speed(part)),
+		"Опора %d%%" % roundi(100 * pow(kit.boot(right), 2))
+	][Kit.TYPE[part]]
+	hint.text = "%s  ·  %s" % [Kit.CLASSES[floori(kit.models[part] / 2.0)], detail]
+	metrics[0].text = "%.1f кг" % kit.total()
+	metrics[1].text = "%d HP" % int(kit.total(true))
+	metrics[2].text = "%d МГц" % kit.clock()
+	metrics[3].text = "%d%%" % roundi(kit.pace() * 100)
+	metrics[4].text = "%.1f / %.1f%%" % [kit.strike_cost(0), kit.strike_cost(1)]
+	chip.text = "Чип    ·    %s    →" % Loadout.chip_name(pair[selected].choice)
+	chip.tooltip_text = "Применить обе сборки и открыть плату тактики"
+
+
+func accept_build(open_chip: bool) -> void:
+	applied.emit(pair, open_chip)
+
+
+func cancel_confirmation() -> void:
+	confirm_action = ""
+	status.text = "«На ринг» применит обе сборки. Запись в библиотеку сохраняется отдельно."
+
+
+func refresh_library(index: int) -> void:
+	library.clear()
+	for i in archive.size():
+		var title := "Свободно"
+		if archive[i]:
+			title = archive[i].kit.title
+			if title.is_empty():
+				title = "Без имени"
+		library.add_item("%02d   /   %s" % [i + 1, title])
+	library.select(index)
+	select_record(index)
+
+
+func select_record(index: int) -> void:
+	cancel_confirmation()
+	load_button.disabled = archive[index] == null
+	remove_button.disabled = load_button.disabled
+
+
+func store_record() -> void:
+	if archive[library.selected] and confirm_action != "save":
+		confirm_action = "save"
+		status.text = "Нажми «Записать» ещё раз, чтобы заменить сборку в выбранном слоте."
+		return
+	update_record(pair[selected].copy(), "Сборка и чип записаны в библиотеку.")
+
+
+func delete_record() -> void:
+	if confirm_action != "delete":
+		confirm_action = "delete"
+		status.text = "Нажми «Удалить» ещё раз, чтобы освободить выбранный слот."
+		return
+	update_record(null, "Слот освобождён.")
+
+
+func update_record(entry: Loadout, message: String) -> void:
+	var index := library.selected
+	var next := archive.duplicate()
+	next[index] = entry
+	var payload := []
+	for profile in next:
+		payload.append(profile.data() if profile else null)
+	var error := Loadout.write_data(payload, path)
+	if error != OK:
+		status.text = "Ошибка записи. " + error_string(error)
+		return
+	archive = next
+	refresh_library(index)
+	status.text = message
+
+
+func load_record() -> void:
+	if not archive[library.selected]:
+		return
+	pair[selected] = archive[library.selected].copy()
+	show_profile(selected)
+	status.text = "Сборка загружена в выбранный угол. Нажми «На ринг», чтобы применить."

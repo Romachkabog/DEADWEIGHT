@@ -3,6 +3,9 @@ config_version=5
 config/name="DEADWEIGHT"
 run/main_scene="res://scenes/Sparring.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
+[audio]
+general/text_to_speech=true
+general/text_to_speech.linux=false
 [display]
 window/size/viewport_width=1100
 window/size/viewport_height=680

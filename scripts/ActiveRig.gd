@@ -66,6 +66,13 @@ var push := 0.0
 var pushed := false
 var total_mass := 0.0
 var waist: Generic6DOFJoint3D
+const Kit = preload("res://scripts/RobotKit.gd")
+var kit: Kit
+var step_rate := 1.0
+var gait_drive := 0.0
+var airborne := 0.0
+var yielding := false
+var release_guard := 0.0
 var heavy := false
 var clock := -1.0
 var step_clock := -1.0
@@ -167,13 +174,16 @@ func servo(joint: Generic6DOFJoint3D, relative: Basis, target: Basis, gain: floa
 
 
 func drive_waist(reach: float) -> void:
+	var twist := B.TWIST * reach - 0.105 * windup
+	if kit:
+		# Hips wind up first and drive the shoulder before the elbow opens.
+		twist = 0.31 * smoothstep(0.0, 0.65, reach) - (0.10 if hand == "L" else 0.16) * windup
+	elif low_target:
+		twist = -0.19 * reach - 0.105 * windup
 	var target := Basis.from_euler(
 		Vector3(
 			clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN),
-			(
-				((-0.19 if low_target and not dueling else B.TWIST) * reach - 0.105 * windup)
-				* (1 if hand == "R" else -1)
-			),
+			twist * (1 if hand == "R" else -1),
 			targets["Torso"]
 		)
 	)
@@ -185,10 +195,21 @@ func drive_waist(reach: float) -> void:
 	)
 	for side in shoulders:
 		var arm: RigidBody3D = get_node("Arm" + side)
-		var across := (0.59 if side == "R" else -0.59) if guarding else 0.0
+		var across := (1 if side == "R" else -1) * (0.35 if kit else 0.59) if guarding else 0.0
 		if dueling and not guarding and upright():
-			var aiming := smoothstep(0.0, 0.55, reach) if side == hand and attacking else 0.0
-			across = (1 if side == "R" else -1) * lerpf(-0.45, B.AIM_INWARD, aiming)
+			var aiming := (
+				maxf(0.63 * windup, smoothstep(0.0, 0.35, reach))
+				if side == hand and attacking
+				else 0.0
+			)
+			across = (
+				(1 if side == "R" else -1)
+				* lerpf(
+					-0.41,
+					0.22 if low_target else B.AIM_INWARD + (0.04 if high_target else 0.10),
+					aiming
+				)
+			)
 		var goal := Basis.from_euler(Vector3(0, across, targets["Arm" + side] - targets["Torso"]))
 		servo(
 			shoulders[side],
@@ -208,14 +229,21 @@ func down(angle: float, length: float) -> Vector3:
 func build_arm(side: String, sign_z: float) -> void:
 	var arm_mass := B.ARM_HEAVY if heavy else B.ARM_MEDIUM
 	var width := 0.25 if heavy else 0.2
+	var r := int(side == "R")
+	var upper_mass := arm_mass * 0.35
+	var lower_mass := arm_mass * 0.65
+	var fist := width
+	if kit:
+		upper_mass = kit.kg(Kit.ARM_L + r) * 0.56
+		lower_mass = kit.kg(Kit.ARM_L + r) * 0.44 + kit.kg(Kit.FIST_L + r)
+		width = 0.14 + kit.kg(Kit.ARM_L + r) * 0.008
+		fist = kit.fist_width(r)
 	var shoulder := torso.position + Vector3(0, 0.18, sign_z * 0.48)
 	var elbow := shoulder + down(targets["Arm" + side], 0.42)
-	var arm := body(
-		"Arm" + side, arm_mass * 0.35, (shoulder + elbow) / 2, Vector3(width, 0.42, width)
-	)
+	var arm := body("Arm" + side, upper_mass, (shoulder + elbow) / 2, Vector3(width, 0.42, width))
 	var fore := body(
 		"Fore" + side,
-		arm_mass * 0.65,
+		lower_mass,
 		elbow + down(targets["Fore" + side], 0.23),
 		Vector3(width, 0.46, width)
 	)
@@ -223,18 +251,25 @@ func build_arm(side: String, sign_z: float) -> void:
 	fore.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	var glove := CollisionShape3D.new()
 	glove.shape = BoxShape3D.new()
-	glove.shape.size = Vector3.ONE * (width * 1.41 + 0.006)
+	glove.shape.size = Vector3.ONE * (fist * 1.41 + 0.006)
 	glove.position.y = -0.19
 	glove.name = "Glove"
 	fore.add_child(glove)
 	fore.max_contacts_reported = 16
+	if kit:
+		# Rounded, low-friction edges slide off the other guard instead of forming a shelf.
+		var steel := PhysicsMaterial.new()
+		steel.friction = 0.09
+		fore.physics_material_override = steel
+		arm.physics_material_override = steel
+		glove.shape.margin = 0.065
 	shell.arm(arm, fore, sign_z, width)
 	if opponent or dueling:
 		var joint := ball_drive(torso, arm, shoulder, Vector3(0.35, 1.3, 2.45 if dueling else 1.45))
 		shoulders[side] = joint
 	else:
 		connect_parts(torso, arm, shoulder, -0.9, 2.4)
-	connect_parts(arm, fore, elbow, 0, 1.94 if heavy else 2.15)
+	connect_parts(arm, fore, elbow, 0, 1.94 if width > 0.23 else 2.15)
 
 
 func build_side(side: String, sign_z: float) -> void:
@@ -242,6 +277,13 @@ func build_side(side: String, sign_z: float) -> void:
 		build_arm(side, sign_z)
 	var leg_mass := B.LEG_LIGHT if heavy else B.LEG_MEDIUM
 	var depth := 0.16 if heavy else 0.22
+	var r := int(side == "R")
+	var sole := kit.boot(r) if kit else 1.0
+	var foot_mass := leg_mass * 0.24
+	if kit:
+		leg_mass = kit.kg(Kit.LEG_L + r) / 0.76
+		foot_mass = kit.kg(Kit.FOOT_L + r)
+		depth = 0.105 + kit.kg(Kit.LEG_L + r) * 0.008
 	var hip := pelvis.position + Vector3(0, 0, sign_z * 0.23)
 	var knee := hip + down(targets["Thigh" + side], B.SEGMENT)
 	var ankle := knee + down(targets["Shin" + side], B.SEGMENT)
@@ -253,13 +295,14 @@ func build_side(side: String, sign_z: float) -> void:
 	)
 	var foot := body(
 		"Foot" + side,
-		leg_mass * 0.24,
+		foot_mass,
 		ankle - Vector3.UP * B.ANKLE_Y / 2,
-		Vector3(B.TOE * 2, B.ANKLE_Y, 2 * B.FOOT_HALF_WIDTH)
+		Vector3(B.TOE * 2 * sole, B.ANKLE_Y, 2 * B.FOOT_HALF_WIDTH * sole)
 	)
 	shell.leg(thigh, shin, foot, sign_z, depth)
 	foot.physics_material_override = PhysicsMaterial.new()
 	foot.physics_material_override.friction = 1.0
+	foot.continuous_cd = dueling
 	foot.contact_monitor = true
 	foot.max_contacts_reported = 4
 	connect_parts(pelvis, thigh, hip, -1.1, 1.45)
@@ -271,7 +314,14 @@ func build_side(side: String, sign_z: float) -> void:
 		rear_foot = foot
 
 
-func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
+func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> void:
+	kit = (design.copy() if design else Kit.new(use_heavy)) if dueling else null
+	shell.kit = kit
+	step_rate = kit.pace() if kit else 1.0
+	gait_drive = 0.0
+	airborne = 0.0
+	yielding = false
+	release_guard = 0.0
 	for part in get_children():
 		part.free()
 	motors.clear()
@@ -297,6 +347,8 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
 	for side in ["L", "R"]:
 		capacity[StringName("Arm" + side)] = B.HEAVY_ARM_HP if use_heavy else B.ARM_HP
 		capacity[StringName("Leg" + side)] = B.LIGHT_LEG_HP if use_heavy else B.LEG_HP
+	if kit:
+		capacity = kit.capacity()
 	hp = capacity.duplicate()
 	for zone in capacity:
 		if carried_hp.has(zone):
@@ -314,7 +366,7 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
 	phase_time = 0.0
 	push = 0.0
 	pushed = false
-	heavy = use_heavy
+	heavy = (kit.models[Kit.ARM_L] >= 4 and kit.models[Kit.ARM_R] >= 4) if kit else use_heavy
 	clock = -1
 	step_clock = -1
 	trigger_time = -1
@@ -329,9 +381,16 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
 	foot_x = 0
 	aim(0)
 	var hip := Vector3(B.HIP_X, B.HIP_HEIGHT + B.ANKLE_Y, 0)
-	pelvis = body("Pelvis", B.PELVIS_MASS, hip, Vector3(.38, .2, .62))
-	torso = body("Torso", B.TORSO_MASS, hip + Vector3.UP * .39, Vector3(.46, .57, .69))
-	var head := body("Head", B.HEAD_MASS, hip + Vector3.UP * .86, Vector3(.4, .32, .44))
+	var lower := kit.kg(Kit.CORE) * 0.40 if kit else B.PELVIS_MASS
+	var upper := kit.kg(Kit.CORE) - lower if kit else B.TORSO_MASS
+	pelvis = body("Pelvis", lower, hip, Vector3(.38, .2, .62))
+	torso = body("Torso", upper, hip + Vector3.UP * .39, Vector3(.46, .57, .69))
+	var head := body(
+		"Head",
+		kit.kg(Kit.HEAD) if kit else B.HEAD_MASS,
+		hip + Vector3.UP * .86,
+		Vector3(.4, .32, .44)
+	)
 	shell.chassis(pelvis, torso, head)
 	waist = ball_drive(pelvis, torso, hip + Vector3.UP * .1, Vector3.ONE * .6)
 	connect_parts(torso, head, hip + Vector3.UP * .68, -0.6, 0.6)
@@ -365,8 +424,27 @@ func upright() -> bool:
 	return not disabled and phase in [Phase.STANDING, Phase.RECOVERED]
 
 
+func planted() -> bool:
+	for foot in [forward_foot, rear_foot]:
+		if foot.global_position.y <= B.ANKLE_Y * 0.5 + 0.014:
+			return true
+		if foot.global_position.y < 0.105 and foot.get_contact_count() > 0:
+			return true
+	return false
+
+
+# A glove trapped over the opponent's arm must yield rather than prop up the whole rig.
+func yield_arms(value: bool) -> void:
+	if value == yielding:
+		return
+	yielding = value
+	for joint in shoulders.values():
+		for axis in ["x", "y", "z"]:
+			joint.set("angular_drive_%s/torque_limit" % axis, 54.0 if value else B.WAIST_TORQUE)
+
+
 func can_guard() -> bool:
-	return upright() and not overheated and (hp[&"ArmL"] > 0 or hp[&"ArmR"] > 0)
+	return upright() and not yielding and not overheated and (hp[&"ArmL"] > 0 or hp[&"ArmR"] > 0)
 
 
 func hit_zone(part: RigidBody3D) -> StringName:
@@ -450,8 +528,14 @@ func knock_down() -> void:
 
 
 func change_phase(next: Phase) -> void:
+	if kit:
+		for foot in [forward_foot, rear_foot]:
+			foot.physics_material_override.friction = 0.32 if next == Phase.RISING else 1.0
 	phase = next
 	if next == Phase.FALLING:
+		airborne = 0.0
+		release_guard = 0.0
+		yield_arms(false)
 		attacking = false
 		guarding = false
 		windup = 0.0
@@ -490,7 +574,7 @@ func update_balance(dt: float) -> void:
 				standing_up > 0
 				or (
 					dueling
-					and pelvis.basis.y.y > 0.94
+					and pelvis.basis.y.y > 0.88
 					and phase_time > 1.0
 					and (forward_foot.get_contact_count() or rear_foot.get_contact_count())
 				)
@@ -529,8 +613,9 @@ func stabilize() -> void:
 			(tilt * B.FIGHT_GAIN - spin * B.FIGHT_DAMP).limit_length(B.FIGHT_LIMIT) * total_mass
 		)
 	if phase == Phase.RISING:
-		var drive := (tilt * B.RIGHTING_GAIN - spin * B.RIGHTING_DAMP).limit_length(
-			B.RIGHTING_LIMIT
+		var drive := (
+			(tilt * (22.0 if kit else B.RIGHTING_GAIN) - spin * B.RIGHTING_DAMP)
+			. limit_length(16.0 if kit else B.RIGHTING_LIMIT)
 		)
 		torque = drive * total_mass * smoothstep(0.14, 0.55, phase_time)
 		if (
@@ -565,7 +650,10 @@ func crouch() -> float:
 func aim(reach: float) -> void:
 	var tuck := crouch()
 	if low_target and attacking:
-		tuck = smoothstep(0, 0.34, strike_time) * (1 - smoothstep(0.56, 1.15, strike_time))
+		tuck = (
+			smoothstep(0, 0.43 if kit else 0.34, strike_time)
+			* (1 - smoothstep(0.56, 1.15, strike_time))
+		)
 	targets["Pelvis"] = 0.0
 	targets["Torso"] = -(0.18 if low_target else B.LEAN) * reach - 0.26 * tuck + 0.04 * windup
 	targets["Head"] = 0.0
@@ -583,10 +671,13 @@ func aim(reach: float) -> void:
 	for side in ["L", "R"]:
 		var front: bool = side == "R"
 		var stretch := reach if side == hand else 0.0
-		var guard := 1.88 if heavy else 2.12
+		if kit and attacking and side == hand:
+			stretch = smoothstep(0.0, 0.96, reach)
+		var bulky: bool = kit.models[Kit.ARM_L + int(front)] >= 4 if kit else heavy
+		var guard := 1.88 if bulky else 2.12
 		var draw := windup if side == hand else 0.0
-		var upper := 2.03 if high_target else 1.46
-		var forearm := 2.07 if high_target else 1.68
+		var upper := (1.98 if kit else 2.03) if high_target else 1.46
+		var forearm := (1.99 if kit else 2.07) if high_target else 1.68
 		if low_target:
 			upper = 0.82
 			forearm = 0.89
@@ -599,12 +690,24 @@ func aim(reach: float) -> void:
 			lerpf(guard, forearm, stretch) + arc - draw * 0.17, targets["Arm" + side] + guard
 		)
 		if dueling:
-			var tuck_elbow := (0.4 if heavy else 0.32) * (1.0 - stretch)
-			targets["Arm" + side] -= tuck_elbow
+			var tuck_elbow := (0.4 if bulky else 0.32) * (1.0 - stretch)
+			targets["Arm" + side] -= tuck_elbow + draw * 0.16
 			targets["Fore" + side] -= tuck_elbow
+			if upright():
+				# Carry the knuckles above the elbows. Close the elbow during the draw.
+				var lift := (0.45 if bulky else 0.30) * (1.0 - stretch)
+				targets["Arm" + side] += lift * 0.68 + draw * .21
+				targets["Fore" + side] += lift + draw * .22
+		if kit and attacking and side != hand:
+			targets["Arm" + side] += 0.23 * reach
+			targets["Fore" + side] += 0.30 * reach
 		if guarding:
-			targets["Arm" + side] = 1.12
-			targets["Fore" + side] = 2.94
+			targets["Arm" + side] = 1.03 if kit else 1.12
+			targets["Fore" + side] = 2.98 if kit else 2.94
+		if yielding and upright():
+			# Yield the elbow and shoulder when the glove carries chassis weight.
+			targets["Arm" + side] = -0.48
+			targets["Fore" + side] = 1.28
 		if relaxed > 0 and upright():
 			var swing := sin(gait) * stride * (0.12 if front else -0.12)
 			targets["Arm" + side] = lerpf(targets["Arm" + side], -0.18 + swing, relaxed)
@@ -621,16 +724,22 @@ func aim(reach: float) -> void:
 			else:
 				targets["Arm" + side] = 0.72 * brace
 				targets["Fore" + side] = lerpf(guard, 1.86, brace)
-		var x := B.STANCE + advance if front else -B.STANCE
+		var stance := 0.103 if kit and upright() else B.STANCE
+		var x := stance + advance if front else -stance
 		var height := (
 			B.HIP_HEIGHT
 			- (0.34 if low_target else 0.26) * tuck
 			- (B.LIFT * sin(PI * progress) if front else 0.0)
 		)
-		if dueling and stride != 0:
+		if kit and upright() and low_target and attacking:
+			# Let gravity lower the chassis first. The support leg must not tuck up to a
+			# future hip position faster than the chassis can actually descend.
+			var clearance := pelvis.position.y - B.ANKLE_Y
+			height = maxf(height, minf(B.HIP_HEIGHT + 0.039, clearance - 0.045))
+		if dueling and gait_drive != 0:
 			var cycle := gait + (0.0 if front else PI)
-			x -= cos(cycle) * stride * B.STRIDE_LENGTH
-			height -= maxf(0.0, sin(cycle)) * absf(stride) * B.STRIDE_LIFT
+			x -= cos(cycle) * gait_drive * B.STRIDE_LENGTH
+			height -= maxf(0.0, sin(cycle) - 0.20) * absf(gait_drive) * B.STRIDE_LIFT
 		var dx := (
 			x
 			- (
@@ -653,8 +762,9 @@ func support_polygon() -> PackedVector2Array:
 	for foot: RigidBody3D in [forward_foot, rear_foot]:
 		if foot not in bodies or foot.get_contact_count() == 0:
 			continue
-		for x in [-B.TOE, B.TOE]:
-			for z in [-B.FOOT_HALF_WIDTH, B.FOOT_HALF_WIDTH]:
+		var sole := kit.boot(int(foot == forward_foot)) if kit else 1.0
+		for x in [-B.TOE * sole, B.TOE * sole]:
+			for z in [-B.FOOT_HALF_WIDTH * sole, B.FOOT_HALF_WIDTH * sole]:
 				var corner := foot.transform * Vector3(x, -B.ANKLE_Y / 2, z)
 				if corner.y <= B.SOLE_TOLERANCE:
 					points.append(Vector2(corner.x, corner.z))
@@ -695,6 +805,12 @@ func measure() -> void:
 	foot_x = forward_foot.position.x - start_x
 
 
+func attack_cost(side: String) -> float:
+	if kit:
+		return kit.strike_cost(int(side == "R"))
+	return B.HEAVY_COST if heavy else B.STRIKE_COST
+
+
 func begin_attack(high: bool, low: bool, side := "R") -> void:
 	hand = side
 	connected = false
@@ -702,7 +818,7 @@ func begin_attack(high: bool, low: bool, side := "R") -> void:
 	high_target = high
 	low_target = low
 	attacking = true
-	spend(B.HEAVY_COST if heavy else B.STRIKE_COST)
+	spend(attack_cost(side))
 	strike_time = 0
 	release_time = -1
 	clock = 0
@@ -728,9 +844,12 @@ func attack_motion(dt: float) -> float:
 	if not attacking:
 		return 0.0
 	strike_time += dt * drive_rate(StringName("Arm" + hand))
-	var t := strike_time - B.DRAW - (0.24 if low_target else 0.0)
+	var draw_time := (0.115 if hand == "L" else 0.205) if kit else B.DRAW
+	var t := strike_time - draw_time - (0.24 if low_target else 0.0)
 	var duration := B.HEAVY_EXTENSION if heavy else B.EXTENSION
-	windup = smoothstep(0, B.DRAW, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
+	if kit:
+		duration = kit.duration(int(hand == "R"))
+	windup = smoothstep(0, draw_time, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
 	extension = smoothstep(0, duration, t)
 	if t >= duration:
 		recoil()
@@ -748,6 +867,16 @@ func _physics_process(dt: float) -> void:
 	elif not attacking and not guarding:
 		stamina = minf(100, stamina + dt * B.REGEN_RATE)
 	measure()
+	if kit and upright():
+		airborne = airborne + dt if not planted() else 0.0
+		release_guard = maxf(0, release_guard - dt)
+		if airborne > 0.085:
+			release_guard = 0.16
+		yield_arms(release_guard > 0)
+		if yielding:
+			guarding = false
+			if attacking:
+				recoil()
 	update_balance(dt)
 	if phase == Phase.DOWN or phase == Phase.FALLING:
 		return
@@ -785,8 +914,21 @@ func _physics_process(dt: float) -> void:
 			step_length = clampf(
 				predicted - start_x + velocity * B.STEP_TIME * B.STEP_LEAD, B.STEP_MIN, B.STEP_MAX
 			)
-	if dueling and stride != 0:
-		gait = fmod(gait + dt * TAU / lerpf(B.GAIT_TIME, B.RETURN_GAIT, relaxed), TAU)
+	if dueling:
+		gait_drive = move_toward(gait_drive, stride if upright() else 0.0, dt * 6.5)
+		if gait_drive != 0:
+			gait = fmod(
+				(
+					gait
+					+ (
+						dt
+						* TAU
+						* lerpf(step_rate, 1.0, relaxed)
+						/ lerpf(B.GAIT_TIME, B.RETURN_GAIT, relaxed)
+					)
+				),
+				TAU
+			)
 	aim(reach)
 	drive_waist(reach)
 	if stagger > 0:
@@ -805,7 +947,16 @@ func _physics_process(dt: float) -> void:
 		if sparring and zones[b.name] == StringName("Arm" + hand):
 			gain = B.PUNCH_GAIN
 		var efficiency := drive_rate(zones[b.name])
-		motor.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, B.DRIVE_LIMIT * efficiency)
-		motor.set_param(
-			HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, -gain * efficiency * wrapf(error, -PI, PI)
-		)
+		var limit := B.DRIVE_LIMIT
+		if kit:
+			if zones[b.name] in [&"LegL", &"LegR"]:
+				limit = total_mass * (0.16 if phase == Phase.RISING else 0.09)
+			elif yielding and b.name in [&"ForeL", &"ForeR"]:
+				limit = 0.64
+			else:
+				limit = 9.0
+		motor.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, limit * efficiency)
+		var rate := -gain * efficiency * wrapf(error, -PI, PI)
+		if kit and phase == Phase.RISING:
+			rate = clampf(rate, -5.5, 5.5)
+		motor.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, rate)

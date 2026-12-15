@@ -52,6 +52,7 @@ func build_board(i: int) -> void:
 	base.add_theme_stylebox_override("panel", box(Color("#172b38"), Color("#375363"), 9))
 	place(base, Rect2(x, 102, 490, 465))
 	var nameplate := label("", Rect2(x + 18, 113, 192, 34), 20, tint)
+	nameplate.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var points := label("", Rect2(x + 190, 113, 280, 34), 15, TEXT)
 	points.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	label("ЧИП", Rect2(x + 18, 161, 65, 35), 14, MUTED)
@@ -108,6 +109,8 @@ func open(bots: Array, choices: Array, loadouts: Array, judge) -> void:
 		plans.append(Plan.new(bots[i], choices[i]))
 		var board := boards[i]
 		board.title.text = "ЯНТАРЬ" if i == 0 else "РУБИН"
+		if not bots[i].kit.title.is_empty():
+			board.title.text = bots[i].kit.title.to_upper()
 		board.points.text = "За раунд   +%d   ·   Попадания   %d" % [last.points[i], last.hits[i]]
 		board.chip.clear()
 		for index in Loadout.CUSTOM + 1:
@@ -132,7 +135,7 @@ func select_chip(index: int, i: int) -> void:
 		var chip: Program = profiles[i].custom
 		boards[i].detail.text = (
 			"Своя схема   ·   %d модулей   ·   Задержка ЦПУ +%d мс"
-			% [chip.active_count(), roundi(chip.delay() * 1000)]
+			% [chip.active_count(), roundi(chip.delay(profiles[i].cpu()) * 1000)]
 		)
 	else:
 		boards[i].detail.text = Program.DESCRIPTIONS[pick]

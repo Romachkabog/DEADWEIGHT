@@ -19,11 +19,13 @@ var strikes := 0
 var blocks := 0
 var next_hand := "R"
 var reaction := 0.0
+var clear_time := 0.0
+var exit_time := 0.0
 
 
-func _init(seed_value: int, configuration: Program = null) -> void:
+func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_MHZ) -> void:
 	program = configuration.copy() if configuration else Program.new()
-	throttle = program.delay()
+	throttle = program.delay(clock)
 	reaction = throttle
 	rng.seed = seed_value
 	wait_time = rng.randf_range(0.1, 0.45)
@@ -62,22 +64,46 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		active_slot = -1
 	guard_time -= dt
 	reaction -= dt
+	if other.airborne > 0.085:
+		bot.release_guard = 0.16
 	if bot.attacking or not bot.upright():
 		stop(bot)
 		return
-	if bot.stamina < (B.HEAVY_COST if bot.heavy else B.STRIKE_COST):
+	var lead := next_hand if bot.hp["Arm" + next_hand] > 0 else ("L" if next_hand == "R" else "R")
+	if bot.stamina < bot.attack_cost(lead):
 		resting = true
 	if bot.stamina >= B.RESUME_STAMINA:
 		resting = false
+	# Leave a clinch before accepting another attack or lifting the guard.
+	if distance < 0.98 or bot.yielding or other.airborne > 0.085:
+		clear_time = 0.32
+	if clear_time > 0.0:
+		clear_time = maxf(0.0, clear_time - dt)
+		guard_time = 0.0
+		bot.guarding = false
+		bot.stride = -0.88 if distance < 1.17 else 0.0
+		return
 	bot.guarding = guard_time > 0 and bot.can_guard()
 	if bot.guarding:
 		bot.stride = 0
 		return
+	if exit_time > 0:
+		exit_time = maxf(0, exit_time - dt)
+		if distance < 1.24 and not other.attacking:
+			bot.stride = -0.76
+			return
 	if reaction > 0:
 		return
 	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX) + throttle
 	var error := absf(wrapf(bot.heading - bot.pelvis.rotation.y, -PI, PI))
-	var ready := not resting and wait_time <= 0 and bot.stagger <= 0 and error <= 0.32
+	var ready := (
+		not resting
+		and wait_time <= 0
+		and bot.stagger <= 0
+		and error <= 0.27
+		and bot.planted()
+		and bot.pelvis.basis.y.y > 0.95
+	)
 	var index := program.choose(bot, other, distance, ready)
 	if index >= 0:
 		activations[index] += 1
@@ -92,7 +118,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 			Action.BACK:
 				bot.stride = -0.75
 			Action.CLOSE:
-				bot.stride = 1.0
+				advance(bot, distance)
 			Action.REST:
 				resting = true
 				if distance < B.CHIP_REST_RANGE:
@@ -114,7 +140,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 
 
 func advance(bot: Rig, distance: float) -> void:
-	bot.stride = clampf((distance - 1.07) * 3.5, 0.54, 1.0)
+	bot.stride = clampf((distance - 1.09) * 3.25, 0.44, 1.05)
 
 
 func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
@@ -138,4 +164,7 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	bot.begin_attack(high, low, side)
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1
+	# Reset range after a two-punch exchange; pressure programs close again sooner.
+	if strikes % 2 == 0:
+		exit_time = 0.28
 	wait_time = rng.randf_range(1.15, 1.95)

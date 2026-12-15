@@ -35,8 +35,9 @@ func _ready() -> void:
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
-	shape.shape.size = Vector3(15, 0.2, 10)
-	shape.position.y = -0.1
+	# Deep slab keeps a loaded foot on the top face even during a hard fall.
+	shape.shape.size = Vector3(15, 4.0, 10)
+	shape.position.y = -2.0
 	floor_body.add_child(shape)
 	add_child(floor_body)
 	super()

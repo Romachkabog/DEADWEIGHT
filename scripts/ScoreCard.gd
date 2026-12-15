@@ -1,6 +1,7 @@
 extends "res://scripts/TacticsPanel.gd"
 
 var lines: Array = []
+var teams: Array[Label] = []
 
 
 func _ready() -> void:
@@ -11,8 +12,10 @@ func _ready() -> void:
 	panel.add_theme_stylebox_override("panel", box(Color("#0c1926f5"), Color("#3a5368"), 9))
 	place(panel, Rect2(0, 0, 580, 250))
 	label("СУДЕЙСКАЯ КАРТОЧКА", Rect2(20, 8, 300, 30), 15, MINT)
-	label("ЯНТАРЬ", Rect2(362, 8, 95, 30), 14, GOLD)
-	label("РУБИН", Rect2(470, 8, 95, 30), 14, RED)
+	for i in 2:
+		var team := label("", Rect2(259 + i * 152, 8, 145, 30), 14, GOLD if i == 0 else RED)
+		team.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		teams.append(team)
 	var columns := ["Раунд", "Попадания", "Урон", "Нокдауны", "Очки"]
 	for i in B.ROUNDS + 2:
 		var cells := []
@@ -22,7 +25,7 @@ func _ready() -> void:
 			cells.append(cell)
 		lines.append(cells)
 	label(
-		"Янтарь / Рубин   ·   Нокдауны показывают, сколько раз боец сбил соперника.",
+		"Левый / правый   ·   Нокдауны показывают, сколько раз боец сбил соперника.",
 		Rect2(18, 213, 544, 25),
 		12,
 		MUTED
@@ -30,7 +33,9 @@ func _ready() -> void:
 	hide()
 
 
-func display(records: Array) -> void:
+func display(records: Array, names: Array) -> void:
+	for i in 2:
+		teams[i].text = names[i].to_upper()
 	var totals := [[0, 0], [0, 0], [0, 0], [0, 0]]
 	for i in B.ROUNDS + 1:
 		var line: Array = lines[i + 1]

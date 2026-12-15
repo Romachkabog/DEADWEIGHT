@@ -1,11 +1,13 @@
 class_name ChipLoadout
 extends RefCounted
 
+const Kit = preload("res://scripts/RobotKit.gd")
 const Program = preload("res://scripts/ChipProgram.gd")
 const FILE := "user://deadweight_chips_v2.json"
 const CUSTOM := 6
 
 # There is one selector. The saved custom design is independent of the installed chip.
+var kit: Kit
 var choice: int
 var custom: Program
 
@@ -16,7 +18,28 @@ func _init(index := 0, design: Program = null) -> void:
 
 
 func copy() -> ChipLoadout:
-	return new(choice, custom)
+	var profile := new(choice, custom)
+	profile.kit = kit.copy() if kit else null
+	return profile
+
+
+func data() -> Dictionary:
+	return {"choice": choice, "custom": custom.slots, "kit": kit.data() if kit else null}
+
+
+func cpu() -> int:
+	return kit.clock() if kit else Program.B.CPU_CLOCK_MHZ
+
+
+static func decode(entry: Variant) -> ChipLoadout:
+	if not entry is Dictionary or not Program.valid_index(entry.get("choice"), CUSTOM + 1):
+		return null
+	var design := Program.decode(entry.get("custom"))
+	if design == null:
+		return null
+	var profile := new(int(entry.choice), design)
+	profile.kit = Kit.decode(entry.get("kit"))
+	return profile
 
 
 static func chip_name(index: int) -> String:
@@ -40,29 +63,28 @@ static func load_pair(path := FILE) -> Array:
 		return pair
 	for i in 2:
 		var entry: Variant = data[i]
-		var legacy := entry is Array
-		if not legacy and not entry is Dictionary:
-			continue
-		var design := Program.decode(entry if legacy else entry.get("custom"))
-		if design == null:
-			continue
-		if legacy:
-			var index := Program.PRESETS.find(design.title())
-			pair[i] = new(CUSTOM if index < 0 else index, design)
-		elif Program.valid_index(entry.get("choice"), CUSTOM + 1):
-			pair[i] = new(int(entry.choice), design)
+		if entry is Array:
+			var design := Program.decode(entry)
+			if design:
+				var index := Program.PRESETS.find(design.title())
+				pair[i] = new(CUSTOM if index < 0 else index, design)
+		else:
+			var profile := decode(entry)
+			if profile:
+				pair[i] = profile
 	return pair
 
 
 static func save_pair(pair: Array, path := FILE) -> Error:
+	return write_data([pair[0].data(), pair[1].data()], path)
+
+
+static func write_data(payload: Array, path: String) -> Error:
 	var temporary := path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if not file:
 		return FileAccess.get_open_error()
-	var data := []
-	for profile in pair:
-		data.append({"choice": profile.choice, "custom": profile.custom.slots})
-	file.store_string(JSON.stringify(data))
+	file.store_string(JSON.stringify(payload))
 	file.flush()
 	var error := file.get_error()
 	file.close()

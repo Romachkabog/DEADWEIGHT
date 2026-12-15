@@ -30,6 +30,12 @@ var program: Program:
 func open(pair: Array, results: Array = []) -> void:
 	last_bout = results
 	drafts = [pair[0].copy(), pair[1].copy()]
+	for i in 2:
+		tabs[i].text = "ЯНТАРЬ" if i == 0 else "РУБИН"
+		if pair[i].kit and not pair[i].kit.title.is_empty():
+			tabs[i].text = pair[i].kit.title.to_upper()
+		tabs[i].clip_text = true
+		tabs[i].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	select_robot(0)
 	show()
 
@@ -320,9 +326,11 @@ func refresh() -> void:
 		row.cost.text = str(program.cost(i)) if slot.enabled else "—"
 		row.priority.modulate.a = 1.0 if slot.enabled else 0.4
 	var load_value := program.load_mhz()
-	var extra := roundi(program.delay() * 1000)
+	var clock: int = drafts[selected].cpu()
+	usage.max_value = clock
+	var extra := roundi(program.delay(clock) * 1000)
 	var color := RED if extra > 0 else MINT
-	load_label.text = "ЦПУ    %d / %d МГц" % [load_value, B.CPU_CLOCK_MHZ]
+	load_label.text = "ЦПУ    %d / %d МГц" % [load_value, clock]
 	speed.text = (
 		"Реакция   %d–%d мс"
 		% [roundi(1000 * B.REACTION_MIN) + extra, roundi(1000 * B.REACTION_MAX) + extra]

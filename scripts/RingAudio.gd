@@ -3,6 +3,9 @@ extends Node
 # Short mono samples, rendered once. Sound must never advance the combat RNG.
 enum Cue { HIT, STEP, READY, COUNT }
 const RATE := 22050
+const CALLS := ["res://audio/left.ogg", "res://audio/right.ogg", "res://audio/draw.ogg"]
+var announcer := AudioStreamPlayer.new()
+var spoken := false
 var players: Array[AudioStreamPlayer] = []
 var planted := [true, true, true, true]
 var cooldown := [0.0, 0.0]
@@ -11,6 +14,8 @@ var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	rng.seed = 4193
+	announcer.volume_db = -4
+	add_child(announcer)
 	for cue in Cue.size():
 		var player := AudioStreamPlayer.new()
 		player.stream = synth(cue, [0.52, 0.21, 0.15, 0.32][cue])
@@ -67,7 +72,37 @@ func play(cue: int, db: float, pitch := 1.0) -> void:
 	player.play()
 
 
+func announce(winner: int, names: Array) -> void:
+	# Linux builds can report TTS support even when Speech Dispatcher is absent.
+	if (
+		winner >= 0
+		and ProjectSettings.get_setting_with_override("audio/general/text_to_speech")
+		and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH)
+	):
+		var voices := DisplayServer.tts_get_voices_for_language("ru")
+		if not voices.is_empty():
+			spoken = true
+			DisplayServer.tts_speak(
+				"Победитель. " + names[winner], voices[0], 76, 1.0, 1.0, 0, true
+			)
+			return
+	announcer.stream = load(CALLS[2 if winner < 0 else winner])
+	announcer.play()
+
+
+func stop_announcement() -> void:
+	announcer.stop()
+	if spoken:
+		DisplayServer.tts_stop()
+		spoken = false
+
+
+func _exit_tree() -> void:
+	stop_announcement()
+
+
 func reset() -> void:
+	stop_announcement()
 	for player in players:
 		player.stop()
 	planted.fill(true)
@@ -95,7 +130,7 @@ func footsteps(bots: Array, dt: float) -> void:
 				and bot.upright()
 				and absf(bot.stride) > 0.12
 			):
-				var pitch := 1.1 if bot.heavy else 0.90
+				var pitch := clampf(1.30 - foot.mass * 0.055, 0.80, 1.12)
 				play(Cue.STEP, -20.0 + 3.0 * absf(bot.stride), pitch * rng.randf_range(0.94, 1.06))
 				cooldown[i] = 0.19
 			planted[index] = down
