@@ -1,6 +1,7 @@
 # godot --headless --fixed-fps 120 --script tests/ChipCheck.gd
 extends SceneTree
 const Program = preload("res://scripts/ChipProgram.gd")
+const Loadout = preload("res://scripts/ChipLoadout.gd")
 const Brain = preload("res://scripts/BoxerAI.gd")
 const Sensor = Program.Sensor
 const Action = Program.Action
@@ -142,17 +143,22 @@ func run() -> void:
 		"Fight controls leaked through editor"
 	)
 	click(ui.presets[1])
-	check(ui.program.title() == "Натиск", "Wrong preset")
+	check(ui.drafts[0].choice == 1 and ui.gallery.visible, "Wrong preset")
 	press(KEY_ESCAPE)
 	check(
-		(
-			not ui.visible
-			and stage.programs[0].title() == "Баланс"
-			and not FileAccess.file_exists(path)
-		),
+		not ui.visible and stage.loadouts[0].choice == 0 and not FileAccess.file_exists(path),
 		"Cancel changed program"
 	)
 	press(KEY_C)
+	await process_frame
+	check(ui.presets.size() == 6 and not ui.builder.visible, "Missing preset gallery")
+	for i in ui.presets.size():
+		click(ui.presets[i])
+		check(ui.drafts[0].make_chip().title() == Program.PRESETS[i], "Preset not installed")
+	click(ui.custom_tab)
+	await process_frame
+	check(ui.builder.visible and ui.drafts[0].choice == 5, "Browsing changed installed chip")
+	click(ui.install_custom)
 	await process_frame
 	var start: Vector2 = ui.rows[0].grip.get_global_rect().get_center()
 	var end: Vector2 = ui.rows[2].sensor.get_global_rect().get_center()
@@ -185,9 +191,14 @@ func run() -> void:
 		"Module options not applied"
 	)
 	click(ui.tabs[1])
+	await process_frame
 	click(ui.presets[1])
 	check(
-		ui.drafts[0].title() == "Своя схема" and ui.drafts[1].title() == "Натиск",
+		(
+			ui.drafts[0].choice == Loadout.CUSTOM
+			and ui.drafts[0].custom.title() == "Своя схема"
+			and ui.drafts[1].choice == 1
+		),
 		"Mixed fighter configurations"
 	)
 	ui.confirm()
@@ -195,29 +206,56 @@ func run() -> void:
 	press(KEY_C)
 	ui.rows[0].priority.value = 72
 	ui.confirm()
-	check(stage.programs[0].slots[0].priority == 72, "Could not overwrite saved board")
-	var expected: Array = stage.programs[0].slots.duplicate(true)
+	check(stage.loadouts[0].custom.slots[0].priority == 72, "Could not overwrite saved board")
+	var expected: Array = stage.loadouts[0].custom.slots.duplicate(true)
+	press(KEY_C)
+	click(ui.gallery_tab)
+	await process_frame
+	click(ui.presets[4])
+	ui.confirm()
 	stage.queue_free()
 	await process_frame
 	stage = load_stage()
 	check(
-		stage.programs[0].slots == expected and stage.programs[1].title() == "Натиск",
+		(
+			stage.loadouts[0].choice == 4
+			and stage.loadouts[0].custom.slots == expected
+			and stage.loadouts[1].make_chip().title() == "Натиск"
+		),
 		"Lost saved programs"
 	)
+	press(KEY_C)
+	ui = stage.editor
+	await process_frame
+	click(ui.custom_tab)
+	await process_frame
+	click(ui.install_custom)
+	ui.confirm()
+	check(stage.loadouts[0].choice == Loadout.CUSTOM, "Could not restore custom design")
 	press(KEY_SPACE)
 	press(KEY_C)
 	check(
 		not stage.editor.visible and stage.brains[0].program.slots == expected,
 		"Mid-match edit or missing program"
 	)
-	stage.programs[0].slots[0].enabled = false
+	stage.loadouts[0].custom.slots[0].enabled = false
 	check(stage.brains[0].program.slots[0].enabled, "Live board is not isolated")
 	var corrupt := FileAccess.open(path, FileAccess.WRITE)
-	corrupt.store_string(JSON.stringify([[1], stage.programs[1].slots]))
+	corrupt.store_string(JSON.stringify([[1], stage.loadouts[1].make_chip().slots]))
 	corrupt.close()
-	var repaired := Program.load_pair(path)
+	var repaired := Loadout.load_pair(path)
+	check(repaired[0].choice == 0 and repaired[1].choice == 1, "Invalid save fallback")
+	var legacy := FileAccess.open(path, FileAccess.WRITE)
+	legacy.store_string(JSON.stringify([expected, Program.new(2).slots]))
+	legacy.close()
+	var migrated := Loadout.load_pair(path)
 	check(
-		repaired[0].title() == "Баланс" and repaired[1].title() == "Натиск", "Invalid save fallback"
+		(
+			migrated[0].choice == Loadout.CUSTOM
+			and migrated[0].make_chip().slots == expected
+			and migrated[1].choice == 2
+		),
+		"Legacy chip migration"
 	)
 	var bad: Array = expected.duplicate(true)
 	bad[1].action = 9999

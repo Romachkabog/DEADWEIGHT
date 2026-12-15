@@ -32,7 +32,15 @@ const ACTIONS := [
 ]
 const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7]
 const ACTION_MHZ := [18, 10, 8, 14, 9, 7, 6, 5]
-const PRESETS := ["Баланс", "Натиск", "Контратака"]
+const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
+const DESCRIPTIONS := [
+	"Ставит блок, бережёт энергию и бьёт по ногам под защитой.",
+	"Сближается и давит на корпус. Целится в голову уставшего соперника.",
+	"Встречает удар блоком и атакует голову на возврате руки.",
+	"Бьёт в корпус. При повреждении головы соперника переносит удары выше.",
+	"Отступает на замахе, ловит соперника на возврате и бережёт руки.",
+	"Бьёт по ногам, пока соперник не устанет. Затем атакует голову."
+]
 const SIZE := 6
 const MIN_ACTIVE := 4
 const FILE := "user://deadweight_chips_v1.json"
@@ -63,6 +71,33 @@ func _init(preset := 0) -> void:
 				rule(Sensor.TORSO, Action.BODY, 70),
 				rule(Sensor.NEAR, Action.ADAPT, 25),
 				rule(Sensor.ARM, Action.BACK, 85, false)
+			]
+		3:
+			slots = [
+				rule(Sensor.HEAD, Action.HEAD, 98),
+				rule(Sensor.TORSO, Action.BODY, 95),
+				rule(Sensor.ATTACK, Action.BLOCK, 80),
+				rule(Sensor.NEAR, Action.BODY, 70),
+				rule(Sensor.FAR, Action.CLOSE, 60),
+				rule(Sensor.TIRED, Action.REST, 90, false)
+			]
+		4:
+			slots = [
+				rule(Sensor.ATTACK, Action.BACK, 95),
+				rule(Sensor.RETURNING, Action.HEAD, 90),
+				rule(Sensor.TIRED, Action.REST, 85),
+				rule(Sensor.ARM, Action.BLOCK, 20),
+				rule(Sensor.NEAR, Action.ADAPT, 40),
+				rule(Sensor.TORSO, Action.BODY, 70, false)
+			]
+		5:
+			slots = [
+				rule(Sensor.ATTACK, Action.BLOCK, 90),
+				rule(Sensor.FOE_TIRED, Action.HEAD, 85),
+				rule(Sensor.TIRED, Action.REST, 80),
+				rule(Sensor.NEAR, Action.LEGS, 70),
+				rule(Sensor.FAR, Action.CLOSE, 40),
+				rule(Sensor.RETURNING, Action.BODY, 75, false)
 			]
 		_:
 			slots = [
@@ -194,32 +229,3 @@ static func decode(rows: Variant) -> ChipProgram:
 			return null
 		program.slots[i] = rule(int(row.sensor), int(row.action), int(row.priority), row.enabled)
 	return program if program.active_count() >= MIN_ACTIVE else null
-
-
-static func load_pair(path := FILE) -> Array:
-	var pair := [new(), new(2)]
-	if FileAccess.file_exists(path):
-		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if data is Array and data.size() == 2:
-			for i in 2:
-				var decoded := decode(data[i])
-				if decoded:
-					pair[i] = decoded
-	return pair
-
-
-static func save_pair(pair: Array, path := FILE) -> Error:
-	# Replace the previous pair only once both programs have been written.
-	var temporary := path + ".tmp"
-	var file := FileAccess.open(temporary, FileAccess.WRITE)
-	if not file:
-		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify([pair[0].slots, pair[1].slots]))
-	file.flush()
-	var error := file.get_error()
-	file.close()
-	if error != OK:
-		return error
-	return DirAccess.rename_absolute(
-		ProjectSettings.globalize_path(temporary), ProjectSettings.globalize_path(path)
-	)

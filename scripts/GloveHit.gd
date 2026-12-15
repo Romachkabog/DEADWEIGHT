@@ -48,7 +48,7 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 func resolve(attacker: Rig, defender: Rig) -> void:
 	attacker.connected = true
 	attacker.recoil()
-	var raw := impulse * B.DAMAGE_FACTOR
+	var raw := impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
 	if blocked:
 		defender.spend(B.BLOCK_COST)
 	elif not defender.dueling or zone in [&"Head", &"Torso"]:

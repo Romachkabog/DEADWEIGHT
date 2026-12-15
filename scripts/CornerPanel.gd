@@ -1,0 +1,166 @@
+extends "res://scripts/TacticsPanel.gd"
+
+signal ready_for_round
+
+const Plan = preload("res://scripts/CornerPlan.gd")
+const ZONES := {
+	&"Head": "Голова",
+	&"Torso": "Корпус",
+	&"ArmL": "Левая рука",
+	&"ArmR": "Правая рука",
+	&"LegL": "Левая нога",
+	&"LegR": "Правая нога"
+}
+var plans: Array[Plan] = []
+var boards: Array[Dictionary] = []
+var timer: Label
+var heading: Label
+var next_button: Button
+var profiles: Array
+
+
+func _draw() -> void:
+	frame()
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	label("УГОЛ ТРЕНЕРА", Rect2(53, 32, 280, 42), 24)
+	heading = label("", Rect2(330, 33, 440, 40), 17, MUTED)
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	timer = label("", Rect2(821, 29, 220, 48), 30, MINT)
+	timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	for i in 2:
+		build_board(i)
+	label("Один чип на робота. Ремонт возвращает 1 HP за очко.", Rect2(56, 590, 650, 30), 15)
+	label(
+		"Запас не переносится. По таймеру изменения применятся автоматически.",
+		Rect2(56, 617, 690, 28),
+		14,
+		MUTED
+	)
+	next_button = button("Дальше  [Пробел]", Rect2(805, 600, 237, 44), ready_for_round.emit)
+	paint(next_button, MINT, INK)
+	hide()
+
+
+func build_board(i: int) -> void:
+	var x := 52 + 505 * i
+	var tint := GOLD if i == 0 else RED
+	var base := Panel.new()
+	base.add_theme_stylebox_override("panel", box(Color("#172b38"), Color("#375363"), 9))
+	place(base, Rect2(x, 102, 490, 465))
+	var nameplate := label("", Rect2(x + 18, 113, 192, 34), 20, tint)
+	var points := label("", Rect2(x + 190, 113, 280, 34), 15, TEXT)
+	points.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	label("ЧИП", Rect2(x + 18, 161, 65, 35), 14, MUTED)
+	var chip := OptionButton.new()
+	chip.focus_mode = Control.FOCUS_NONE
+	chip.fit_to_longest_item = false
+	chip.add_theme_font_size_override("font_size", 16)
+	chip.get_popup().add_theme_constant_override("v_separation", 12)
+	chip.get_popup().add_theme_stylebox_override("panel", box(INK, Color("#4e6979")))
+	paint(chip, INK, tint)
+	place(chip, Rect2(x + 84, 156, 386, 41))
+	chip.item_selected.connect(select_chip.bind(i))
+	var detail := label("", Rect2(x + 18, 205, 450, 44), 14, MUTED)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var budget := label("", Rect2(x + 18, 253, 450, 32), 16, MINT)
+	var rows := {}
+	var y := 294
+	for zone in ZONES:
+		label(ZONES[zone], Rect2(x + 18, y, 116, 32), 15)
+		var bar := ProgressBar.new()
+		bar.show_percentage = false
+		bar.add_theme_stylebox_override("background", box(Color("#354957")))
+		bar.add_theme_stylebox_override("fill", box(tint))
+		place(bar, Rect2(x + 133, y + 12, 106, 9))
+		var hp := label("", Rect2(x + 249, y, 92, 32), 14)
+		var minus := button("−", Rect2(x + 342, y, 34, 32), adjust.bind(i, zone, -1))
+		var plus := button("+", Rect2(x + 383, y, 35, 32), adjust.bind(i, zone, 1))
+		var five := button("+5", Rect2(x + 425, y, 45, 32), adjust.bind(i, zone, 5))
+		for btn in [minus, plus, five]:
+			btn.focus_mode = Control.FOCUS_NONE
+		rows[zone] = {"hp": hp, "bar": bar, "minus": minus, "plus": plus, "five": five}
+		y += 44
+	boards.append(
+		{
+			"title": nameplate,
+			"points": points,
+			"chip": chip,
+			"detail": detail,
+			"budget": budget,
+			"rows": rows
+		}
+	)
+
+
+func open(bots: Array, choices: Array, loadouts: Array, judge) -> void:
+	profiles = loadouts
+	plans.clear()
+	heading.text = (
+		"После раунда %d    /    Счёт матча  %d — %d"
+		% [judge.round_number, judge.score[0], judge.score[1]]
+	)
+	var last: Dictionary = judge.records.back()
+	for i in 2:
+		plans.append(Plan.new(bots[i], choices[i]))
+		var board := boards[i]
+		board.title.text = "ЯНТАРЬ" if i == 0 else "РУБИН"
+		board.points.text = "За раунд   +%d   ·   Попадания   %d" % [last.points[i], last.hits[i]]
+		board.chip.clear()
+		for index in Loadout.CUSTOM + 1:
+			var program: Program = profiles[i].make_chip(index)
+			board.chip.add_item("%s   ·   %d МГц" % [Loadout.chip_name(index), program.load_mhz()])
+		select_chip(choices[i], i)
+		refresh(i)
+	update_clock(judge.corner_left)
+	show()
+
+
+func update_clock(seconds: float) -> void:
+	timer.text = "00:%02d" % ceili(seconds)
+	timer.add_theme_color_override("font_color", RED if seconds <= 5.0 else MINT)
+
+
+func select_chip(index: int, i: int) -> void:
+	plans[i].select_chip(index)
+	var pick := plans[i].choice
+	boards[i].chip.select(pick)
+	if pick == Loadout.CUSTOM:
+		var chip: Program = profiles[i].custom
+		boards[i].detail.text = (
+			"Своя схема   ·   %d модулей   ·   Задержка ЦПУ +%d мс"
+			% [chip.active_count(), roundi(chip.delay() * 1000)]
+		)
+	else:
+		boards[i].detail.text = Program.DESCRIPTIONS[pick]
+
+
+func adjust(i: int, zone: StringName, delta: int) -> void:
+	plans[i].repair(zone, delta)
+	refresh(i)
+
+
+func refresh(i: int) -> void:
+	var board := boards[i]
+	var plan := plans[i]
+	board.budget.text = "Очки ремонта    %d / %d" % [plan.remaining, B.REPAIR_POINTS]
+	for zone in ZONES:
+		var row: Dictionary = board.rows[zone]
+		var hp: int = plan.health[zone]
+		var limit: int = plan.capacity[zone]
+		row.bar.max_value = limit
+		row.bar.value = hp
+		row.hp.text = "%d / %d" % [hp, limit] if hp > 0 else "Отрыв"
+		row.hp.add_theme_color_override("font_color", MINT if hp > plan.initial[zone] else TEXT)
+		row.minus.disabled = hp <= plan.initial[zone]
+		row.plus.disabled = hp == 0 or hp == limit or plan.remaining == 0
+		row.five.disabled = row.plus.disabled
+
+
+func close() -> void:
+	for board in boards:
+		board.chip.get_popup().hide()
+	hide()

@@ -1,17 +1,14 @@
-extends Control
+extends "res://scripts/TacticsPanel.gd"
 
 signal applied(pair: Array)
 signal cancelled
 
-const Program = preload("res://scripts/ChipProgram.gd")
-const B = preload("res://scripts/BalanceConfig.gd")
-const INK := Color("#0c151f")
-const TEXT := Color("#ecf1ee")
-const MUTED := Color("#a2b8c6")
-const MINT := Color("#6de9cd")
-const GOLD := Color("#ffb541")
-const RED := Color("#ff7968")
-
+var gallery: Control
+var builder: Control
+var gallery_tab: Button
+var custom_tab: Button
+var install_custom: Button
+var cards: Array[Dictionary] = []
 var last_bout: Array
 var footer: Label
 var drafts: Array
@@ -27,25 +24,20 @@ var count_label: Label
 var tint := GOLD
 var program: Program:
 	get:
-		return drafts[selected]
+		return drafts[selected].custom
 
 
 func open(pair: Array, results: Array = []) -> void:
 	last_bout = results
 	drafts = [pair[0].copy(), pair[1].copy()]
-	selected = 0
-	refresh()
+	select_robot(0)
 	show()
 
 
 func _draw() -> void:
-	draw_rect(Rect2(0, 0, 1100, 680), Color("#040a12e8"))
-	draw_style_box(box(Color("#101e29"), Color("#3b5866"), 12), Rect2(22, 16, 1056, 648))
+	frame()
 	for side in [0, 1]:
 		var x: int = 36 + 1028 * side
-		for y in [30, 650]:
-			draw_circle(Vector2(x, y), 4, Color("#4b6571"))
-			draw_line(Vector2(x - 2, y + 2), Vector2(x + 2, y - 2), INK, 2)
 		for index in Program.SIZE:
 			var y := 210 + 59 * index
 			draw_line(Vector2(x, y - 11), Vector2(x, y + 11), Color("#417574"), 2)
@@ -58,70 +50,25 @@ func _draw() -> void:
 		for edge in [0, 1]:
 			draw_rect(Rect2(52 + 32 * edge, 45 + i * 6, 5, 3), tint)
 			draw_rect(Rect2(60 + i * 6, 37 + 32 * edge, 3, 5), tint)
-	draw_line(Vector2(50, 87), Vector2(1050, 87), Color("#344955"), 1)
-	draw_line(Vector2(50, 584), Vector2(1050, 584), Color("#344955"), 1)
-
-
-func box(fill: Color, rim := Color.TRANSPARENT, radius := 5) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = fill
-	style.set_corner_radius_all(radius)
-	style.border_color = rim
-	style.set_border_width_all(1)
-	style.content_margin_left = 9
-	style.content_margin_right = 9
-	return style
-
-
-func place(node: Control, rect: Rect2) -> void:
-	add_child(node)
-	node.position = rect.position
-	node.size = rect.size
-
-
-func label(title: String, rect: Rect2, font_size := 15, color := TEXT) -> Label:
-	var item := Label.new()
-	item.text = title
-	item.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	item.add_theme_color_override("font_color", color)
-	item.add_theme_font_size_override("font_size", font_size)
-	place(item, rect)
-	return item
-
-
-func paint(btn: Button, fill: Color, text_color: Color) -> void:
-	btn.add_theme_stylebox_override("normal", box(fill))
-	btn.add_theme_stylebox_override("hover", box(fill.lightened(.1), text_color.darkened(.4)))
-	btn.add_theme_stylebox_override("pressed", box(fill.lightened(.2)))
-	btn.add_theme_color_override("font_color", text_color)
-	btn.add_theme_color_override("font_hover_color", text_color)
-	btn.add_theme_color_override("font_pressed_color", text_color)
-
-
-func button(title: String, rect: Rect2, callback: Callable) -> Button:
-	var btn := Button.new()
-	btn.text = title
-	btn.add_theme_font_size_override("font_size", 15)
-	paint(btn, Color("#253b4b"), TEXT)
-	if callback.is_valid():
-		btn.pressed.connect(callback)
-	place(btn, rect)
-	return btn
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	label("ПЛАТА ТАКТИКИ", Rect2(104, 34, 295, 41), 24)
-	count_label = label("", Rect2(362, 38, 245, 34), 15, MINT)
+	count_label = label("", Rect2(353, 38, 361, 34), 15, MINT)
 	tabs.append(button("ЯНТАРЬ", Rect2(728, 34, 155, 42), select_robot.bind(0)))
 	tabs.append(button("РУБИН", Rect2(891, 34, 155, 42), select_robot.bind(1)))
-	var x := 54
+	gallery_tab = button("Готовые чипы", Rect2(54, 99, 150, 40), show_page.bind(false))
+	custom_tab = button("Свой чип", Rect2(211, 99, 122, 40), show_page.bind(true))
+	gallery = page()
+	mount = gallery
+	label("Выберите один чип для робота", Rect2(372, 99, 460, 40), 16, MUTED)
 	for i in Program.PRESETS.size():
-		var width := 148 if i == 2 else 115
-		presets.append(button(Program.PRESETS[i], Rect2(x, 102, width, 39), use_preset.bind(i)))
-		x += width + 6
+		add_card(i)
+	builder = page()
+	mount = builder
+	install_custom = button("Установить", Rect2(341, 99, 130, 40), use_preset.bind(Loadout.CUSTOM))
 	load_label = label("", Rect2(493, 94, 240, 26), 16)
 	speed = label("", Rect2(692, 94, 352, 26), 15, MINT)
 	speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -136,11 +83,51 @@ func _ready() -> void:
 		label(column[0], Rect2(column[1], 150, 100, 26), 13, MUTED)
 	for index in Program.SIZE:
 		add_slot(index)
+	mount = null
 	hint = label("", Rect2(56, 536, 995, 38), 15, MUTED)
 	footer = label("", Rect2(56, 603, 596, 36), 15)
 	button("Отмена  [Esc]", Rect2(699, 600, 147, 44), cancelled.emit)
-	paint(button("Сохранить схемы", Rect2(856, 600, 188, 44), confirm), MINT, INK)
+	paint(button("Сохранить", Rect2(856, 600, 188, 44), confirm), MINT, INK)
 	hide()
+
+
+func add_card(i: int) -> void:
+	var x := 53 + (i % 3) * 335
+	var y := 158 + floori(i / 3.0) * 191
+	var card := button("", Rect2(x, y, 322, 178), use_preset.bind(i))
+	presets.append(card)
+	var chip := Program.new(i)
+	var details := PackedStringArray()
+	for slot in chip.slots:
+		if slot.enabled:
+			details.append(
+				(
+					"%d   %s → %s"
+					% [slot.priority, Program.SENSORS[slot.sensor], Program.ACTIONS[slot.action]]
+				)
+			)
+	card.tooltip_text = "\n".join(details)
+	var id_label := label("0%d" % (i + 1), Rect2(x + 16, y + 11, 36, 35), 16, MINT)
+	label(Program.PRESETS[i], Rect2(x + 52, y + 10, 256, 36), 20)
+	var description := label("", Rect2(x + 16, y + 47, 287, 74), 15, MUTED)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	description.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	description.text = Program.DESCRIPTIONS[i]
+	label(
+		"%d МГц  ·  %d мод." % [chip.load_mhz(), chip.active_count()],
+		Rect2(x + 16, y + 133, 160, 29),
+		14,
+		MUTED
+	)
+	var status := label("", Rect2(x + 166, y + 131, 138, 33), 15)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cards.append({"number": id_label, "status": status})
+
+
+func show_page(custom: bool) -> void:
+	gallery.visible = not custom
+	builder.visible = custom
+	refresh()
 
 
 func dropdown(values: Array, rect: Rect2, field: String, index: int) -> OptionButton:
@@ -208,11 +195,11 @@ func add_slot(index: int) -> void:
 
 func select_robot(index: int) -> void:
 	selected = index
-	refresh()
+	show_page(drafts[index].choice == Loadout.CUSTOM)
 
 
 func use_preset(index: int) -> void:
-	drafts[selected] = Program.new(index)
+	drafts[selected].choice = index
 	refresh()
 
 
@@ -259,19 +246,24 @@ func move_slot(from: int, to: int) -> void:
 
 
 func refresh_presets() -> void:
-	footer.text = "Выше приоритет — раньше действие. При равенстве решает порядок."
-	if not last_bout.is_empty() and program.slots == last_bout[selected].program.slots:
+	footer.text = (
+		"Выше приоритет — раньше действие. При равенстве решает порядок."
+		if builder.visible
+		else "Наведите курсор на карточку, чтобы увидеть правила чипа."
+	)
+	var viewed: Program = program if builder.visible else drafts[selected].make_chip()
+	var totals := [0, 0, 0, 0, 0, 0]
+	var used := false
+	for pair in last_bout:
+		var ai = pair[selected]
+		if ai.program.slots == viewed.slots:
+			used = true
+			for i in Program.SIZE:
+				totals[i] += ai.activations[i]
+	if used:
 		footer.text = "Выбор слотов за бой  "
 		for i in Program.SIZE:
-			footer.text += "   %02d × %d" % [i + 1, last_bout[selected].activations[i]]
-	var current := program.title()
-	for i in presets.size():
-		var match_preset: bool = current == Program.PRESETS[i]
-		paint(
-			presets[i],
-			Color("#254947") if match_preset else Color("#223646"),
-			MINT if match_preset else TEXT
-		)
+			footer.text += "   %02d × %d" % [i + 1, totals[i]]
 
 
 func refresh() -> void:
@@ -279,8 +271,32 @@ func refresh() -> void:
 	queue_redraw()
 	for i in 2:
 		paint(tabs[i], tint if i == selected else Color("#233747"), INK if i == selected else MUTED)
+	var choice: int = drafts[selected].choice
+	count_label.text = "Установлен  ·  " + Loadout.chip_name(choice)
+	count_label.add_theme_color_override("font_color", tint)
+	for tab in [gallery_tab, custom_tab]:
+		var current: bool = (tab == gallery_tab) == gallery.visible
+		paint(tab, Color("#254947") if current else Color("#223646"), MINT if current else TEXT)
+	for i in presets.size():
+		var active := i == choice
+		paint(presets[i], Color("#25404a") if active else Color("#1b303e"), tint)
+		var border := tint if active else Color("#395361")
+		presets[i].add_theme_stylebox_override(
+			"normal", box(Color("#233b46") if active else Color("#1b303e"), border, 9)
+		)
+		cards[i].number.add_theme_color_override("font_color", tint)
+		cards[i].status.text = "Установлен" if active else "Выбрать  →"
+		cards[i].status.add_theme_color_override("font_color", tint if active else TEXT)
+	install_custom.text = "Установлен" if choice == Loadout.CUSTOM else "Установить"
+	paint(
+		install_custom,
+		Color("#254947") if choice == Loadout.CUSTOM else tint,
+		MINT if choice == Loadout.CUSTOM else INK
+	)
 	refresh_presets()
-	count_label.text = "Модулей   %d / %d" % [program.active_count(), Program.SIZE]
+	if gallery.visible:
+		hint.text = "Выбор готового чипа сохранит вашу схему во вкладке «Свой чип»."
+		return
 	for i in rows.size():
 		var slot: Dictionary = program.slots[i]
 		var row := rows[i]
@@ -317,6 +333,8 @@ func refresh() -> void:
 	usage.value = load_value
 	usage.add_theme_stylebox_override("fill", box(color))
 	hint.text = "Включите 4–6 модулей. Для перестановки тяните за номер слота или используйте стрелки."
+	if choice != Loadout.CUSTOM:
+		hint.text = "Чтобы робот использовал эту схему, нажмите «Установить», затем «Сохранить»."
 	if extra > 0:
 		hint.text = "ЦПУ перегружен. Упростите модуль или оставьте схему с задержкой реакции."
 	if not has_strike():

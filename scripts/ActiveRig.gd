@@ -204,11 +204,9 @@ func down(angle: float, length: float) -> Vector3:
 	return Vector3(sin(angle), -cos(angle), 0) * length
 
 
-func build_side(side: String, sign_z: float) -> void:
+func build_arm(side: String, sign_z: float) -> void:
 	var arm_mass := B.ARM_HEAVY if heavy else B.ARM_MEDIUM
-	var leg_mass := B.LEG_LIGHT if heavy else B.LEG_MEDIUM
 	var width := 0.25 if heavy else 0.2
-	var depth := 0.16 if heavy else 0.22
 	var shoulder := torso.position + Vector3(0, 0.18, sign_z * 0.48)
 	var elbow := shoulder + down(targets["Arm" + side], 0.42)
 	var arm := body(
@@ -236,6 +234,13 @@ func build_side(side: String, sign_z: float) -> void:
 	else:
 		connect_parts(torso, arm, shoulder, -0.9, 2.4)
 	connect_parts(arm, fore, elbow, 0, 1.94 if heavy else 2.15)
+
+
+func build_side(side: String, sign_z: float) -> void:
+	if hp["Arm" + side] > 0:
+		build_arm(side, sign_z)
+	var leg_mass := B.LEG_LIGHT if heavy else B.LEG_MEDIUM
+	var depth := 0.16 if heavy else 0.22
 	var hip := pelvis.position + Vector3(0, 0, sign_z * 0.23)
 	var knee := hip + down(targets["Thigh" + side], B.SEGMENT)
 	var ankle := knee + down(targets["Shin" + side], B.SEGMENT)
@@ -265,7 +270,7 @@ func build_side(side: String, sign_z: float) -> void:
 		rear_foot = foot
 
 
-func reset(use_heavy: bool) -> void:
+func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
 	for part in get_children():
 		part.free()
 	motors.clear()
@@ -291,6 +296,9 @@ func reset(use_heavy: bool) -> void:
 		capacity[StringName("Arm" + side)] = B.HEAVY_ARM_HP if use_heavy else B.ARM_HP
 		capacity[StringName("Leg" + side)] = B.LIGHT_LEG_HP if use_heavy else B.LEG_HP
 	hp = capacity.duplicate()
+	for zone in capacity:
+		if carried_hp.has(zone):
+			hp[zone] = clampi(carried_hp[zone], 0, capacity[zone])
 	disabled = false
 	stagger = 0.0
 	shock = 0.0

@@ -6,8 +6,21 @@ const Brain = preload("res://scripts/BoxerAI.gd")
 const Referee = preload("res://scripts/Referee.gd")
 const Phase = Referee.Phase
 const NAMES := ["Янтарь", "Рубин"]
-var save_path := Program.FILE
-var programs: Array
+const Loadout = preload("res://scripts/ChipLoadout.gd")
+const CornerUI = preload("res://scripts/CornerPanel.gd")
+const Card = preload("res://scripts/ScoreCard.gd")
+var save_path := Loadout.FILE
+var loadouts: Array
+var installed := [0, 2]
+var history: Array = []
+var corner: CornerUI
+var scorecard: Card
+var keys: HBoxContainer
+var length_button: Button
+var stats_button: Button
+var round_label: Label
+var length_index := 0
+var match_seed := 0
 var editor: Editor
 var editor_button: Button
 var judge := Referee.new()
@@ -28,9 +41,11 @@ var view_angle := 0.0
 
 
 func _ready() -> void:
-	programs = Program.load_pair(save_path)
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	loadouts = Loadout.load_pair(save_path)
 	bots = [rig, rival]
 	for bot in bots:
+		bot.process_mode = Node.PROCESS_MODE_PAUSABLE
 		bot.dueling = true
 		bot.sparring = true
 	super()
@@ -42,24 +57,74 @@ func select_build(index: int) -> void:
 
 
 func prepare() -> void:
+	if judge.phase == Phase.CORNER:
+		return
 	judge = Referee.new()
+	judge.round_seconds = B.ROUND_LENGTHS[length_index]
+	judge.remaining = judge.round_seconds
+	brains = []
+	history = []
+	landed = [0, 0]
+	scorecard.hide()
+	stats_button.hide()
+	installed = [loadouts[0].choice, loadouts[1].choice]
+	reset_ring()
+	refresh_programs()
+
+
+func reset_ring(plans: Array = []) -> void:
 	focus = Vector3.ZERO
 	zoom = 1.08
 	view_angle = 0.0
 	last_hit = ""
 	last_time = 0.0
-	landed = [0, 0]
 	flash = 0
 	for i in 2:
 		var robot := bots[i]
 		robot.position = Vector3((i - 0.5) * B.OPENING_DISTANCE, 0, 0)
-		robot.reset(builds[i])
+		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {})
 
 
 func start_bout(bout_seed: int) -> void:
+	if not setup_allowed():
+		return
 	prepare()
-	brains = [Brain.new(bout_seed, programs[0]), Brain.new(bout_seed + 1, programs[1])]
+	match_seed = bout_seed
+	start_brains()
 	judge.start()
+
+
+func start_brains() -> void:
+	brains = []
+	for i in 2:
+		var chip: Program = loadouts[i].make_chip(installed[i])
+		brains.append(Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip))
+	history.append(brains)
+
+
+func begin_corner() -> void:
+	keys.hide()
+	corner.open(bots, installed, loadouts, judge)
+	get_tree().paused = true
+
+
+func advance_round() -> void:
+	if judge.phase != Phase.CORNER:
+		return
+	get_tree().paused = false
+	corner.close()
+	for i in 2:
+		installed[i] = corner.plans[i].choice
+	reset_ring(corner.plans)
+	judge.next_round()
+	start_brains()
+	refresh_programs()
+	keys.show()
+
+
+func _exit_tree() -> void:
+	if judge.phase == Phase.CORNER:
+		get_tree().paused = false
 
 
 func _physics_process(dt: float) -> void:
@@ -67,9 +132,21 @@ func _physics_process(dt: float) -> void:
 	last_time = maxf(0, last_time - dt)
 	if judge.phase in [Phase.READY, Phase.FINISHED]:
 		return
+	if judge.phase == Phase.CORNER:
+		judge.tick(dt, [], [])
+		corner.update_clock(judge.corner_left)
+		if judge.corner_left <= 0.000001:
+			advance_round()
+		return
 	if judge.phase == Phase.FIGHT:
 		resolve_impacts()
 	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
+	if judge.phase == Phase.CORNER:
+		begin_corner()
+		return
+	if judge.phase == Phase.FINISHED:
+		scorecard.display(judge.records)
+		stats_button.show()
 	for i in 2:
 		if judge.phase == Phase.FIGHT:
 			brains[i].decide(bots[i], bots[1 - i], dt)
@@ -103,7 +180,7 @@ func resolve_impacts() -> void:
 		var other := bots[1 - i]
 		hit.resolve(bots[i], other)
 		show_hit(hit)
-		judge.score[i] += hit.damage
+		judge.record_hit(i, hit.damage)
 		landed[i] += 1
 		last_time = 1.2
 		last_hit = (
@@ -164,7 +241,8 @@ func build_controls() -> void:
 	center.custom_minimum_size.x = 570
 	center.add_theme_constant_override("separation", 1)
 	layer.add_child(center)
-	caption(center, "DEADWEIGHT    /    СПАРРИНГ", 14, WHITE).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	round_label = caption(center, "", 14, WHITE)
+	round_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
@@ -179,7 +257,7 @@ func build_controls() -> void:
 	callout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result = caption(center, "", 15, MINT)
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var keys := HBoxContainer.new()
+	keys = HBoxContainer.new()
 	keys.position = Vector2(0, 610)
 	keys.custom_minimum_size.x = 1100
 	keys.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -188,22 +266,29 @@ func build_controls() -> void:
 	build_buttons.append(action(keys, "[1/2] Янтарь", toggle_build.bind(0)))
 	build_buttons.append(action(keys, "[3] Рубин", toggle_build.bind(1)))
 	editor_button = action(keys, "[C] Чипы", open_editor)
+	length_button = action(keys, "[T] 10 с", cycle_duration)
+	stats_button = action(keys, "[I] Итоги", toggle_stats)
+	stats_button.hide()
 	start_button = action(keys, "[Пробел] Начать бой", start_pressed, true)
 	action(keys, "[R] Сброс", prepare)
 	action(keys, "[M] Вручную", manual)
 	action(keys, "[Tab] Баланс", switch_stand)
+	scorecard = Card.new()
+	layer.add_child(scorecard)
+	corner = CornerUI.new()
+	layer.add_child(corner)
+	corner.ready_for_round.connect(advance_round)
 	editor = Editor.new()
 	layer.add_child(editor)
 	editor.applied.connect(apply_programs)
 	editor.cancelled.connect(close_editor)
-	refresh_programs()
 
 
 func refresh_programs() -> void:
 	for i in 2:
-		var chip: Program = programs[i]
+		var chip: Program = loadouts[i].make_chip(installed[i])
 		var extra := roundi(chip.delay() * 1000)
-		var summary := "%s  ·  %d МГц" % [chip.title(), chip.load_mhz()]
+		var summary := "%s  ·  %d МГц" % [Loadout.chip_name(installed[i]), chip.load_mhz()]
 		if extra > 0:
 			summary += "  +%d мс" % extra
 		panels[i].summary = summary
@@ -212,7 +297,7 @@ func refresh_programs() -> void:
 
 func open_editor() -> void:
 	if setup_allowed():
-		editor.open(programs, brains if judge.phase == Phase.FINISHED else [])
+		editor.open(loadouts, history)
 
 
 func close_editor() -> void:
@@ -222,16 +307,30 @@ func close_editor() -> void:
 
 
 func apply_programs(pair: Array) -> void:
-	var error := Program.save_pair(pair, save_path)
+	var error := Loadout.save_pair(pair, save_path)
 	if error != OK:
 		editor.hint.text = "Не удалось записать схемы. " + error_string(error)
 		return
-	programs = pair
+	loadouts = pair
+	installed = [loadouts[0].choice, loadouts[1].choice]
 	refresh_programs()
 	close_editor()
 
 
+func cycle_duration() -> void:
+	if setup_allowed():
+		length_index = (length_index + 1) % B.ROUND_LENGTHS.size()
+		prepare()
+
+
+func toggle_stats() -> void:
+	if judge.phase == Phase.FINISHED:
+		scorecard.visible = not scorecard.visible
+
+
 func _input(event: InputEvent) -> void:
+	if judge.phase == Phase.CORNER:
+		return
 	if editor and editor.visible:
 		if (
 			event is InputEventKey
@@ -267,7 +366,15 @@ func manual() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if editor.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if judge.phase == Phase.CORNER:
+		if event.physical_keycode == KEY_SPACE:
+			advance_round()
+		return
 	match event.physical_keycode:
+		KEY_T:
+			cycle_duration()
+		KEY_I:
+			toggle_stats()
 		KEY_1, KEY_2:
 			if setup_allowed():
 				select_build(int(event.physical_keycode == KEY_2))
@@ -312,6 +419,11 @@ func update_panel(i: int) -> void:
 
 
 func update_board() -> void:
+	round_label.text = "DEADWEIGHT    /    РАУНД  %d ИЗ %d" % [judge.round_number, B.ROUNDS]
+	length_button.text = "[T] %d с" % judge.round_seconds
+	length_button.disabled = not setup_allowed()
+	length_button.visible = judge.phase != Phase.FINISHED
+	stats_button.text = "[I] Скрыть" if scorecard.visible else "[I] Итоги"
 	var clock_seconds := ceili(judge.remaining)
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
 	editor_button.disabled = not setup_allowed()
@@ -324,7 +436,10 @@ func update_board() -> void:
 	match judge.phase:
 		Phase.READY:
 			callout.text = "Настройте чипы [C] или нажмите пробел"
-			result.text = "Один раунд  ·  %d секунд" % B.ROUND_SECONDS
+			result.text = (
+				"%d раунда по %d с  ·  Перерыв %d с"
+				% [B.ROUNDS, judge.round_seconds, B.CORNER_SECONDS]
+			)
 		Phase.INTRO:
 			callout.text = "До гонга   %d" % ceili(judge.intro)
 		Phase.FIGHT:
@@ -352,6 +467,8 @@ func update_board() -> void:
 
 
 func _process(dt: float) -> void:
+	if judge.phase == Phase.CORNER:
+		return
 	update_sparks()
 	update_panel(0)
 	update_panel(1)

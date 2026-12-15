@@ -107,7 +107,13 @@ const GUARD_TIME := 0.44
 const RESUME_STAMINA := 64.0
 const HEAD_SHOCK := 5.0
 const BODY_SHOCK := 12.0
-const ROUND_SECONDS := 45.0
+const ROUNDS := 3
+const ROUND_SECONDS := 10.0
+const ROUND_LENGTHS := [ROUND_SECONDS, 15.0, 45.0]
+const CORNER_SECONDS := 30.0
+const REPAIR_POINTS := 15
+# Longer-lived armour for a full match. The single-hit test stand is unchanged.
+const MATCH_DAMAGE_FACTOR := 1.15
 const COUNT_LIMIT := 10.0
 const DOUBLE_WINDOW := 0.15
 const KNOCKDOWN_POINTS := 10

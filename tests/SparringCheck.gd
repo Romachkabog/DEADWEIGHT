@@ -75,6 +75,7 @@ func referee_cases() -> void:
 	)
 	judge = Ref.new()
 	judge.phase = Ref.Phase.FIGHT
+	judge.round_number = B.ROUNDS
 	judge.remaining = DT
 	judge.score = [30, 25]
 	count(judge, [true, true], 1)
@@ -134,6 +135,8 @@ func run() -> void:
 				closest,
 				stage.rig.pelvis.global_position.distance_to(stage.rival.pelvis.global_position)
 			)
+			if judge.phase == Ref.Phase.CORNER:
+				press(KEY_SPACE)
 			if judge.phase == Ref.Phase.COUNT:
 				if previous == Ref.Phase.COUNT:
 					check(
@@ -161,9 +164,21 @@ func run() -> void:
 			" / ",
 			stage.judge.verdict
 		)
-		for i in 2:
-			attacks[i] += stage.brains[i].strikes
-			blocks[i] += stage.brains[i].blocks
+		var totals := [0, 0]
+		var total_hits := [0, 0]
+		for index in stage.judge.records.size():
+			var round_data: Dictionary = stage.judge.records[index]
+			for i in 2:
+				attacks[i] += stage.history[index][i].strikes
+				blocks[i] += stage.history[index][i].blocks
+				totals[i] += round_data.points[i]
+				total_hits[i] += round_data.hits[i]
+		check(
+			stage.scorecard.visible and stage.judge.score == totals and total_hits == stage.landed,
+			"Round totals do not match"
+		)
+		press(KEY_I)
+		check(not stage.scorecard.visible, "Scorecard toggle")
 		press(KEY_C)
 		check(stage.editor.footer.text.contains("Выбор слотов"), "Missing post-match usage")
 		press(KEY_ESCAPE)
