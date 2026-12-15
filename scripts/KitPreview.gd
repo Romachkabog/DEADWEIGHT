@@ -1,5 +1,6 @@
 extends SubViewportContainer
 
+const B = preload("res://scripts/BalanceConfig.gd")
 const Rig = preload("res://scripts/ActiveRig.gd")
 const Kit = preload("res://scripts/RobotKit.gd")
 var viewport := SubViewport.new()
@@ -94,9 +95,20 @@ func build(kit: Kit, red: bool, index: int) -> void:
 	rig.dueling = true
 	viewport.add_child(rig)
 	rig.reset(false, {}, kit)
+	# Present both arms beside the chest so that changing a core is visible.
+	var pose := {}
+	for side in ["L", "R"]:
+		var sign_z := 1. if side == "R" else -1.
+		var origin := rig.torso.position + Vector3(0, .18, sign_z * kit.shoulder_span())
+		var base := Basis(Vector3.RIGHT, -.155 * sign_z)
+		var upper := base * Basis(Vector3.BACK, -.08 if side == "L" else -.18)
+		var lower := base * Basis(Vector3.BACK, 1.08 if side == "L" else .85)
+		var elbow := origin - upper.y * B.UPPER_ARM
+		pose["Arm" + side] = Transform3D(upper, (origin + elbow) * .5)
+		pose["Fore" + side] = Transform3D(lower, elbow - lower.y * B.LOWER_ARM * .5)
 	for body in rig.bodies:
 		var link := Node3D.new()
-		link.transform = body.transform
+		link.transform = pose.get(body.name, body.transform)
 		model.add_child(link)
 		for child in body.get_children():
 			if child is MeshInstance3D or child.get_class() == "Node3D":
@@ -116,7 +128,7 @@ func highlight(index: int) -> void:
 
 func view() -> void:
 	turntable.rotation.y = yaw - PI / 2
-	var focus: float = [1.86, 1.44, 1.45, 1.45, 1.2, 1.2, 0.54, 0.54, 0.16, 0.16][selected]
+	var focus: float = [1.86, 1.44, 1.39, 1.39, 1.04, 1.04, 0.54, 0.54, 0.16, 0.16][selected]
 	var h := lerpf(1.05, focus, (zoom - 1.0) / .85)
 	camera.position = Vector3(0, h + 0.47, 4.52 / zoom)
 	camera.look_at(Vector3(0, h, 0))

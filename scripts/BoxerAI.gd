@@ -21,6 +21,13 @@ var next_hand := "R"
 var reaction := 0.0
 var clear_time := 0.0
 var exit_time := 0.0
+var orbit_time := 0.0
+var orbit_delay := 0.0
+var direction := 1.0
+var combinations := 0
+var flanks := 0
+var last_high := true
+var last_aim_high := false
 
 
 func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_MHZ) -> void:
@@ -30,9 +37,12 @@ func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_
 	rng.seed = seed_value
 	wait_time = rng.randf_range(0.1, 0.45)
 	next_hand = "R" if rng.randf() < 0.5 else "L"
+	orbit_delay = rng.randf_range(0.65, 2.0)
+	direction = 1.0 if rng.randf() < 0.5 else -1.0
 
 
 func stop(bot: Rig) -> void:
+	bot.sidestep = 0.0
 	bot.stride = 0.0
 	bot.guarding = false
 	guard_time = 0.0
@@ -49,6 +59,33 @@ func step_aside(bot: Rig, other: Rig) -> void:
 		bot.stride = -0.82
 
 
+# A lateral burst is a finite sequence of actual steps. Prefer the side
+# that leaves room for the next step and puts the ropes behind the rival.
+func circle(bot: Rig, other: Rig, distance: float, dt: float) -> void:
+	orbit_delay -= dt
+	orbit_time = maxf(orbit_time - dt, 0.)
+	var at := bot.pelvis.global_position
+	var tangent := bot.pelvis.global_basis.z.slide(Vector3.UP).normalized()
+	var border := B.RING_HALF_SIZE - Vector2(.33, .31)
+	var next := at + tangent * direction * .57
+	var near_edge := absf(next.x) > border.x or absf(next.z) > border.y
+	if orbit_time <= 0 and orbit_delay <= 0 and distance < 1.78:
+		if near_edge or at.dot(tangent) * direction > .44:
+			direction *= -1
+		elif rng.randf() < .4:
+			direction *= -1
+		orbit_time = rng.randf_range(.66, 1.22)
+		orbit_delay = orbit_time + rng.randf_range(.69, 1.83)
+		flanks += 1
+	elif orbit_time > 0 and near_edge and at.dot(tangent) * direction > .28:
+		orbit_time = 0.
+		direction *= -1
+	var pace := 1.26 if other.attacking or other.guarding else 1.02
+	bot.sidestep = direction * pace if orbit_time > 0 else 0.
+	if absf(at.x) > border.x or absf(at.z) > border.y:
+		bot.sidestep = clampf(-at.dot(tangent) * 1.4, -1.2, 1.2)
+
+
 func decide(bot: Rig, other: Rig, dt: float) -> void:
 	# Both rigs face local +X. Track the rival's pelvis on the canvas.
 	var delta := (
@@ -56,7 +93,16 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	)
 	delta.y = 0
 	var distance := delta.length()
-	bot.heading = atan2(-delta.z, delta.x)
+	var desired := atan2(-delta.z, delta.x)
+	# Committed punches cannot track a circling opponent indefinitely.
+	var turn_rate := 0.22 if bot.attacking else (0.62 if bot.guarding else 2.85)
+	bot.heading = rotate_toward(bot.heading, desired, dt * turn_rate)
+	if bot.upright() and not bot.attacking:
+		circle(bot, other, distance, dt)
+	# Only read the level of a punch once its extension is over. A new combination
+	# can exploit a repeated guard without bypassing the actual arm colliders.
+	if other.attacking and other.release_time >= 0:
+		last_high = other.high_target
 	if strikes > 0 or distance < 1.28:
 		wait_time -= dt
 	displayed_for -= dt
@@ -69,38 +115,46 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	if bot.attacking or not bot.upright():
 		stop(bot)
 		return
+	# Replant and face the opponent before chasing past their shoulder.
+	if absf(angle_difference(bot.pelvis.rotation.y, desired)) > .49 and distance > .84:
+		bot.stride = -.25 if distance < 1.10 else 0.
+		bot.sidestep = 0.
+		bot.guarding = false
+		return
 	var lead := next_hand if bot.hp["Arm" + next_hand] > 0 else ("L" if next_hand == "R" else "R")
 	if bot.stamina < bot.attack_cost(lead):
 		resting = true
 	if bot.stamina >= B.RESUME_STAMINA:
 		resting = false
 	# Leave a clinch before accepting another attack or lifting the guard.
-	if distance < 0.98 or bot.yielding or other.airborne > 0.085:
-		clear_time = 0.32
+	if distance < 0.835 or bot.yielding or other.airborne > 0.085:
+		clear_time = 0.44
 	if clear_time > 0.0:
 		clear_time = maxf(0.0, clear_time - dt)
 		guard_time = 0.0
 		bot.guarding = false
-		bot.stride = -0.88 if distance < 1.17 else 0.0
+		bot.stride = -0.96 if distance < 1.08 else 0.0
+		bot.sidestep = direction * .75
 		return
 	bot.guarding = guard_time > 0 and bot.can_guard()
 	if bot.guarding:
 		bot.stride = 0
+		bot.sidestep *= .66
 		return
 	if exit_time > 0:
 		exit_time = maxf(0, exit_time - dt)
-		if distance < 1.24 and not other.attacking:
+		if distance < 1.29 and not other.attacking:
 			bot.stride = -0.76
 			return
 	if reaction > 0:
 		return
 	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX) + throttle
-	var error := absf(wrapf(bot.heading - bot.pelvis.rotation.y, -PI, PI))
+	var error := absf(wrapf(desired - bot.pelvis.rotation.y, -PI, PI))
 	var ready := (
 		not resting
 		and wait_time <= 0
 		and bot.stagger <= 0
-		and error <= 0.27
+		and error <= 0.36
 		and bot.planted()
 		and bot.pelvis.basis.y.y > 0.95
 	)
@@ -112,6 +166,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		bot.stride = 0
 		match program.slots[index].action:
 			Action.BLOCK:
+				bot.high_guard = last_high or bot.hp.Head < bot.capacity.Head * B.CHIP_WEAK_HP
 				guard_time = B.GUARD_TIME
 				bot.guarding = true
 				blocks += 1
@@ -131,7 +186,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		bot.stride = -0.75
 	elif resting:
 		bot.stride = 0
-	elif distance > B.ATTACK_DISTANCE:
+	elif distance > 1.025:
 		advance(bot, distance)
 	elif error > 0.32:
 		bot.stride = -0.55
@@ -140,7 +195,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 
 
 func advance(bot: Rig, distance: float) -> void:
-	bot.stride = clampf((distance - 1.09) * 3.25, 0.44, 1.05)
+	bot.stride = clampf((distance - .98) * 3.75, 0.47, 1.24)
 
 
 func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
@@ -158,13 +213,29 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 			not low
 			and (
 				other.hp.Head < other.capacity.Head * B.CHIP_WEAK_HP
-				or (other.hp.Torso > other.capacity.Torso * 0.25 and rng.randf() < 0.6)
+				or (
+					other.hp.Torso > other.capacity.Torso * 0.25
+					and rng.randf() < (0.21 if last_aim_high else 0.72)
+				)
 			)
 		)
-	bot.begin_attack(high, low, side)
+	last_aim_high = high
+	var mark: RigidBody3D = other.torso
+	if high:
+		mark = other.get_node("Head")
+	elif low:
+		mark = other.get_node("ThighR")
+	var looping := high and side == "L" and (other.guarding or rng.randf() < .32)
+	bot.sidestep = 0.0
+	bot.stride = 0.0
+	bot.begin_attack(high, low, side, mark, looping)
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1
-	# Reset range after a two-punch exchange; pressure programs close again sooner.
-	if strikes % 2 == 0:
-		exit_time = 0.28
-	wait_time = rng.randf_range(1.15, 1.95)
+	combinations += 1
+	if combinations >= 2 or bot.stamina < bot.attack_cost(next_hand) or rng.randf() < .26:
+		combinations = 0
+		exit_time = rng.randf_range(.33, .70)
+		wait_time = rng.randf_range(1.63, 2.23)
+		orbit_delay = 0.
+	else:
+		wait_time = rng.randf_range(.61, .91)

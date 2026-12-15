@@ -108,34 +108,10 @@ func chassis(pelvis: Node3D, torso: Node3D, head: Node3D) -> void:
 	plate(torso, Vector3(.20, -.015, 0), Vector3(.08, .174, .26), DARK, .62)
 	for i in 3:
 		bar(torso, Vector3(.245, .039 - .045 * i, 0), Vector3(.019, .02, .178 - .022 * i), STEEL)
-	if kit:
-		var breadth := 0.011 * (kit.kg(Kit.CORE) - 32)
-		for side in [-1, 1]:
-			plate(
-				torso,
-				Vector3(.059, .20, side * .228),
-				Vector3(.31, .185 + breadth * .33, .235 + breadth * .14),
-				enamel,
-				1.05,
-				-.16
-			)
-			for k in 3:
-				plate(
-					torso,
-					Vector3(.14, -.043 - k * .058, side * .14),
-					Vector3(.16, .049, .17),
-					accent if polished() else STEEL,
-					.91,
-					-.22
-				)
-			drum(torso, Vector3(-.125, -.025, side * .215), .045, .35, STEEL, true)
-			if not polished():
-				for k in 4:
-					drum(torso, Vector3(-.22, .16 - k * .054, side * .214), .022, .12, BRASS)
-		# Vented sternum with a recessed power cell.
-		bar(torso, Vector3(.258, .108, 0), Vector3(.032, .153, .104), DARK)
-		for k in 4:
-			bar(torso, Vector3(.276, .05 + .034 * k, 0), Vector3(.009, .015, .069), light)
+	face(head)
+
+
+func face(head: Node3D) -> void:
 	slot = Kit.HEAD
 	plate(head, Vector3(-.02, .024, 0), Vector3(.35, .25, .362), FRAME, .84)
 	plate(head, Vector3(-.01, .108, 0), Vector3(.32, .107, .345), enamel, 1.12, -.06)
@@ -209,30 +185,10 @@ func arm(upper: Node3D, fore: Node3D, side: float, width: float) -> void:
 		drum(upper, Vector3(.073 * sign_x, -.046, side * .044), .024, .213, STEEL, true)
 	drum(upper, Vector3(0, -.21, 0), .104, width + .037, FRAME)
 	drum(upper, Vector3(0, -.21, 0), .059, width + .05, STEEL)
-	if kit:
-		plate(
-			upper,
-			Vector3(.012, .077, 0),
-			Vector3(width * 1.35, .224, width * 1.33),
-			accent,
-			.72,
-			.08
-		)
-		if not polished():
-			for j in 3:
-				drum(upper, Vector3(-.02, -.056 - j * .043, 0), width * .53, .023, BRASS, true)
-		else:
-			bar(
-				upper, Vector3(.074, .05, side * width * .56), Vector3(.036, .142, .019), light, .12
-			)
 	plate(fore, Vector3(0, .096, 0), Vector3(width, .237, width), accent, 1.12)
 	drum(fore, Vector3(0, .012, 0), width * .587, .052, STEEL, true)
 	drum(fore, Vector3(0, -.045, 0), width * .51, .091, DARK, true)
 	slot = Kit.FIST_L + int(side > 0)
-	if kit:
-		width = kit.fist_width(int(side > 0))
-		drum(fore, Vector3(0, -.093, 0), width * .68, .066, FRAME, true)
-		drum(fore, Vector3(0, -.077, 0), width * .69, .019, light if polished() else BRASS, true)
 	plate(
 		fore, Vector3(0, -.177, 0), Vector3(width * 1.35, width * 1.22, width * 1.32), enamel, .94
 	)
@@ -264,12 +220,6 @@ func arm(upper: Node3D, fore: Node3D, side: float, width: float) -> void:
 
 func leg(thigh: Node3D, shin: Node3D, foot: Node3D, side: float, width: float) -> void:
 	slot = Kit.LEG_L + int(side > 0)
-	if kit:
-		drum(thigh, Vector3(0, .222, 0), .108, width + .045, FRAME)
-		drum(
-			thigh, Vector3(0, .222, side * width * .60), .075, .046, STEEL if polished() else BRASS
-		)
-		bar(thigh, Vector3(.080, .075, 0), Vector3(.128, .182, width * .81), enamel, -.12)
 	plate(thigh, Vector3(0, .05, 0), Vector3(width * 1.25, .354, width * 1.18), FRAME, .68)
 	plate(
 		thigh, Vector3(.07, .025, side * width * .235), Vector3(.14, .241, width * .88), accent, .68
@@ -290,21 +240,7 @@ func leg(thigh: Node3D, shin: Node3D, foot: Node3D, side: float, width: float) -
 			-.16
 		)
 	drum(shin, Vector3(0, -.232, 0), .072, width + .01, FRAME)
-	if kit:
-		plate(shin, Vector3(.047, .063, 0), Vector3(.198, .179, width * 1.14), enamel, .74)
-		drum(
-			shin, Vector3(.008, .20, side * width * .53), .063, .033, STEEL if polished() else BRASS
-		)
 	slot = Kit.FOOT_L + int(side > 0)
-	if kit:
-		var base := Node3D.new()
-		foot.add_child(base)
-		foot = base
-		var sole := kit.boot(int(side > 0))
-		base.scale = Vector3(sole, 1, sole)
-		for j in 4:
-			bar(foot, Vector3(-.141 + j * .091, -.04, 0), Vector3(.068, .041, .265), FRAME)
-		bar(foot, Vector3(.171, .013, 0), Vector3(.037, .045, .219), STEEL if polished() else BRASS)
 	bar(foot, Vector3(0, -.039, 0), Vector3(.38, .042, .25), DARK)
 	plate(foot, Vector3(0, .01, 0), Vector3(.324, .11, .211), FRAME, 1.16)
 	plate(foot, Vector3(.114, .022, 0), Vector3(.143, .088, .25), enamel, 1.04, -.15)

@@ -28,6 +28,7 @@ func tick(bots: Array, dt: float) -> bool:
 
 
 func walk(bot: Rig, other: Rig, i: int, dt: float) -> void:
+	bot.sidestep = 0.0
 	# Leave the punch controller in charge through the end of the follow-through.
 	if bot.attacking or not bot.upright():
 		bot.stride = move_toward(bot.stride, 0.0, dt * 5.0)

@@ -128,9 +128,13 @@ func footsteps(bots: Array, dt: float) -> void:
 				and not planted[index]
 				and cooldown[i] <= 0
 				and bot.upright()
-				and absf(bot.stride) > 0.12
+				and maxf(absf(bot.stride), absf(bot.sidestep)) > 0.12
 			):
 				var pitch := clampf(1.30 - foot.mass * 0.055, 0.80, 1.12)
-				play(Cue.STEP, -20.0 + 3.0 * absf(bot.stride), pitch * rng.randf_range(0.94, 1.06))
+				play(
+					Cue.STEP,
+					-20.0 + 3.0 * maxf(absf(bot.stride), absf(bot.sidestep)),
+					pitch * rng.randf_range(0.94, 1.06)
+				)
 				cooldown[i] = 0.19
 			planted[index] = down

@@ -43,12 +43,22 @@ func referee_cases() -> void:
 	)
 	count(judge, [true, true], 1)
 	check(judge.phase == Ref.Phase.FIGHT, "No restart after recovery")
-	for i in 2:
+	for n in range(2, 5):
 		count(judge, [false, true], 40)
+		check(judge.phase == Ref.Phase.COUNT, "Premature stoppage after a knockdown")
 		count(judge, [true, true], 1)
+		check(
+			(
+				judge.phase == Ref.Phase.FIGHT
+				and judge.knockdowns[0] == n
+				and judge.score[1] == B.KNOCKDOWN_POINTS * n
+			),
+			"No restart after knockdown %d" % n
+		)
+	count(judge, [false, true], 1200)
 	check(
-		judge.phase == Ref.Phase.FINISHED and judge.winner == 1 and judge.knockdowns[0] == 3,
-		"Three knockdowns"
+		judge.phase == Ref.Phase.FINISHED and judge.winner == 1 and judge.verdict == "Нокаут",
+		"Ten count after the fourth recovery"
 	)
 	judge = Ref.new()
 	judge.phase = Ref.Phase.FIGHT

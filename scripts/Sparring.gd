@@ -275,11 +275,13 @@ func resolve_impacts() -> void:
 		)
 		if hit.zone != &"Torso" and other.hp[hit.zone] == 0:
 			last_hit = "%s  ·  Отрыв  ·  %s" % [names[1 - i], ZONES[hit.zone]]
+		# The same impulse jolts a lighter chassis more than a heavy one.
+		var shock_scale := sqrt(other.total_mass / 114.0)
 		if (
 			other.upright()
 			and (
-				(hit.zone == &"Head" and hit.impulse >= B.HEAD_SHOCK)
-				or (hit.zone == &"Torso" and hit.impulse >= B.BODY_SHOCK)
+				(hit.zone == &"Head" and hit.impulse >= B.HEAD_SHOCK * shock_scale)
+				or (hit.zone == &"Torso" and hit.impulse >= B.BODY_SHOCK * shock_scale)
 			)
 		):
 			other.knock_down()
@@ -626,11 +628,13 @@ func _process(dt: float) -> void:
 	var target := focus + Vector3.UP * 1.09
 	# Keep both silhouettes visible as the fighters circle each other.
 	var span := b - a
-	if absf(span.z) > absf(span.x) * 0.45 and judge.phase == Phase.FIGHT:
-		var side := signf(span.x) if absf(span.x) > 0.1 else 1.0
-		var goal := clampf(atan2(-span.z * side, absf(span.x)), -0.85, 0.85)
-		view_angle = move_toward(view_angle, goal, dt * 0.7)
+	if judge.phase in [Phase.FIGHT, Phase.COUNT] and span.slide(Vector3.UP).length() > .35:
+		# Follow a continuous bearing, even when both fighters trade sides.
+		var goal := atan2(-span.z, span.x)
+		view_angle = rotate_toward(
+			view_angle, goal, minf(dt * 1.52, absf(angle_difference(view_angle, goal)) * follow)
+		)
 	else:
-		view_angle = move_toward(view_angle, 0, dt * 0.35)
+		view_angle = rotate_toward(view_angle, 0, dt * 0.84)
 	camera.position = target + Vector3(-0.74, 1.16, 5.07).rotated(Vector3.UP, view_angle) * zoom
 	camera.look_at(target)

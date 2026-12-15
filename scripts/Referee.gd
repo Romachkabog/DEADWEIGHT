@@ -126,11 +126,6 @@ func tick(dt: float, upright: Array, armed: Array) -> void:
 			clocks[i] += dt
 	if elapsed < B.DOUBLE_WINDOW:
 		return
-	var tko_a: bool = knockdowns[0] >= B.TKO_LIMIT
-	var tko_b: bool = knockdowns[1] >= B.TKO_LIMIT
-	if tko_a or tko_b:
-		finish(-1 if tko_a and tko_b else int(tko_a), "ТКО · Три нокдауна")
-		return
 	if double_down:
 		if upright[0] or upright[1]:
 			finish(-1 if upright[0] and upright[1] else int(upright[1]), "Двойной нокдаун")

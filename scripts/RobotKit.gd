@@ -128,7 +128,19 @@ func boot(right: int) -> float:
 
 
 func fist_width(right: int) -> float:
-	return 0.165 + 0.009 * kg(FIST_L + right)
+	return 0.131 + 0.009 * kg(FIST_L + right)
+
+
+func shoulder_span() -> float:
+	return 0.295 + (kg(CORE) - 32.0) * 0.002
+
+
+func arm_width(right: int) -> float:
+	return 0.098 + 0.0045 * kg(ARM_L + right)
+
+
+func chest() -> Vector3:
+	return Vector3(0.302 + kg(CORE) * 0.0016, 0.54, 2.0 * shoulder_span() - 0.133)
 
 
 func strike_cost(right: int) -> float:
@@ -136,7 +148,8 @@ func strike_cost(right: int) -> float:
 
 
 func duration(right: int) -> float:
-	return (0.157 + kg(FIST_L + right) * 0.009) / speed(ARM_L + right)
+	var extension: float = (0.157 + kg(FIST_L + right) * 0.009) / speed(ARM_L + right)
+	return extension * (0.84 if right == 1 else 1.03)
 
 
 func pace() -> float:
