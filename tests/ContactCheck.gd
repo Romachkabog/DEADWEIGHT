@@ -34,8 +34,15 @@ func run() -> void:
 			var other := &"Torso" if high else &"Head"
 			var other_hp: int = stage.rival.hp[other]
 			var swings := 0
-			while not stage.rival.disabled and swings < 10:
+			while not stage.rival.disabled and swings < 24:
 				var previous: int = stage.rival.hp[target]
+				if swings >= 2:
+					var energy: float = stage.rig.stamina
+					press(KEY_F)
+					check(
+						stage.rival.hp[target] == previous and stage.rig.stamina == energy,
+						"Realignment healed damage or stamina"
+					)
 				press(KEY_Q if high else KEY_E)
 				press(KEY_E if high else KEY_Q)
 				var lean := 1.0
@@ -152,7 +159,9 @@ func check_legs(stage) -> void:
 		press(build)
 		for tick in 60:
 			await physics_frame
-		for swing in 5:
+		for swing in 18:
+			if swing >= 2:
+				press(KEY_F)
 			press(KEY_Z)
 			for tick in 290:
 				await physics_frame

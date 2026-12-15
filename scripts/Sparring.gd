@@ -5,6 +5,9 @@ const Editor = preload("res://scripts/ChipEditor.gd")
 const Brain = preload("res://scripts/BoxerAI.gd")
 const Referee = preload("res://scripts/Referee.gd")
 const Phase = Referee.Phase
+const Walk = preload("res://scripts/CornerWalk.gd")
+var walk: Walk
+var gong: AudioStreamPlayer
 const NAMES := ["Янтарь", "Рубин"]
 const Loadout = preload("res://scripts/ChipLoadout.gd")
 const CornerUI = preload("res://scripts/CornerPanel.gd")
@@ -43,6 +46,11 @@ var view_angle := 0.0
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	loadouts = Loadout.load_pair(save_path)
+	if DisplayServer.get_name() != "headless":
+		gong = AudioStreamPlayer.new()
+		gong.stream = bell_sound()
+		gong.volume_db = -8.0
+		add_child(gong)
 	bots = [rig, rival]
 	for bot in bots:
 		bot.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -51,13 +59,30 @@ func _ready() -> void:
 	super()
 
 
+# A short brass bell with faster decay on the upper partials.
+func bell_sound() -> AudioStreamWAV:
+	var sound := AudioStreamWAV.new()
+	sound.format = AudioStreamWAV.FORMAT_16_BITS
+	sound.mix_rate = 22050
+	var samples := PackedByteArray()
+	samples.resize(2 * sound.mix_rate * 2)
+	for i in 2 * sound.mix_rate:
+		var t := float(i) / sound.mix_rate
+		var wave := 0.44 * sin(TAU * 542 * t) + 0.24 * sin(TAU * 547 * t)
+		wave += 0.21 * sin(TAU * 1307 * t) * exp(-3 * t) + 0.11 * sin(TAU * 2045 * t) * exp(-7 * t)
+		var envelope := smoothstep(0, 0.003, t) * exp(-2.2 * t) * (1.0 - smoothstep(1.7, 2.0, t))
+		samples.encode_s16(2 * i, roundi(wave * envelope * 32767))
+	sound.data = samples
+	return sound
+
+
 func select_build(index: int) -> void:
 	builds[0] = index == 1
 	prepare()
 
 
 func prepare() -> void:
-	if judge.phase == Phase.CORNER:
+	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
 	judge = Referee.new()
 	judge.round_seconds = B.ROUND_LENGTHS[length_index]
@@ -73,6 +98,7 @@ func prepare() -> void:
 
 
 func reset_ring(plans: Array = []) -> void:
+	walk = null
 	focus = Vector3.ZERO
 	zoom = 1.08
 	view_angle = 0.0
@@ -102,10 +128,32 @@ func start_brains() -> void:
 	history.append(brains)
 
 
-func begin_corner() -> void:
+func start_walk() -> void:
+	walk = Walk.new()
+	if gong:
+		gong.play()
 	keys.hide()
-	corner.open(bots, installed, loadouts, judge)
-	get_tree().paused = true
+	for i in 2:
+		bots[i].guarding = false
+		brains[i].guard_time = 0
+
+
+func finish_walk() -> void:
+	judge.after_walk()
+	for bot in bots:
+		bot.stride = 0.0
+	var panel: Control
+	if judge.phase == Phase.FINISHED:
+		keys.show()
+		scorecard.display(judge.records)
+		stats_button.show()
+		panel = scorecard
+	else:
+		corner.open(bots, installed, loadouts, judge)
+		get_tree().paused = true
+		panel = corner
+	panel.modulate.a = 0.0
+	panel.create_tween().tween_property(panel, "modulate:a", 1.0, 0.28).set_trans(Tween.TRANS_SINE)
 
 
 func advance_round() -> void:
@@ -138,11 +186,15 @@ func _physics_process(dt: float) -> void:
 		if judge.corner_left <= 0.000001:
 			advance_round()
 		return
+	if judge.phase == Phase.RETURNING:
+		if walk.tick(bots, dt):
+			finish_walk()
+		return
 	if judge.phase == Phase.FIGHT:
 		resolve_impacts()
 	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
-	if judge.phase == Phase.CORNER:
-		begin_corner()
+	if judge.phase == Phase.RETURNING:
+		start_walk()
 		return
 	if judge.phase == Phase.FINISHED:
 		scorecard.display(judge.records)
@@ -227,6 +279,7 @@ func build_controls() -> void:
 		var bar := meter(board, 192, MINT)
 		panels.append(
 			{
+				"panel": board.get_parent(),
 				"drops": drops,
 				"setup": setup,
 				"chip": chip_status,
@@ -266,7 +319,7 @@ func build_controls() -> void:
 	build_buttons.append(action(keys, "[1/2] Янтарь", toggle_build.bind(0)))
 	build_buttons.append(action(keys, "[3] Рубин", toggle_build.bind(1)))
 	editor_button = action(keys, "[C] Чипы", open_editor)
-	length_button = action(keys, "[T] 10 с", cycle_duration)
+	length_button = action(keys, "[T] %d с" % B.ROUND_SECONDS, cycle_duration)
 	stats_button = action(keys, "[I] Итоги", toggle_stats)
 	stats_button.hide()
 	start_button = action(keys, "[Пробел] Начать бой", start_pressed, true)
@@ -329,7 +382,7 @@ func toggle_stats() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if judge.phase == Phase.CORNER:
+	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
 	if editor and editor.visible:
 		if (
@@ -366,6 +419,8 @@ func manual() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if editor.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if judge.phase == Phase.RETURNING:
+		return
 	if judge.phase == Phase.CORNER:
 		if event.physical_keycode == KEY_SPACE:
 			advance_round()
@@ -393,6 +448,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func update_panel(i: int) -> void:
 	var bot := bots[i]
 	var board := panels[i]
+	# Clear the sides of the frame before the boxers reach their corners.
+	board.panel.modulate.a = 1.0 - smoothstep(0.0, 0.65, walk.elapsed) if walk else 1.0
 	board.setup.text = "Тяжёлые руки · Лёгкие ноги" if bot.heavy else "Средняя сборка"
 	board.chip.text = board.summary
 	if judge.phase == Phase.FIGHT:
@@ -446,6 +503,9 @@ func update_board() -> void:
 			callout.text = last_hit if last_time > 0 else "Бой"
 			if last_time <= 0 and landed[0] + landed[1] > 0:
 				result.text = "Попадания   %d  /  %d" % landed
+		Phase.RETURNING:
+			callout.text = "Гонг  ·  Раунд %d завершён" % judge.round_number
+			result.text = "По углам" if judge.round_number < B.ROUNDS else "Решение судей"
 		Phase.COUNT:
 			var index := 0 if judge.clocks[0] >= judge.clocks[1] else 1
 			var down_name: String = "Оба бойца" if judge.double_down else NAMES[index]

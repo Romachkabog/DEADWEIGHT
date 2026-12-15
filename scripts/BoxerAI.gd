@@ -128,7 +128,13 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	var high := target == Action.HEAD
 	if target == Action.ADAPT:
 		low = other.guarding or rng.randf() < 0.12
-		high = not low and (other.hp.Head < 25 or (other.hp.Torso > 25 and rng.randf() < 0.6))
+		high = (
+			not low
+			and (
+				other.hp.Head < other.capacity.Head * B.CHIP_WEAK_HP
+				or (other.hp.Torso > other.capacity.Torso * 0.25 and rng.randf() < 0.6)
+			)
+		)
 	bot.begin_attack(high, low, side)
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1

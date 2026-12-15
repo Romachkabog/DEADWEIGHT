@@ -79,6 +79,8 @@ func referee_cases() -> void:
 	judge.remaining = DT
 	judge.score = [30, 25]
 	count(judge, [true, true], 1)
+	check(judge.phase == Ref.Phase.RETURNING, "Missing final walk")
+	judge.after_walk()
 	check(judge.winner == 0 and judge.phase == Ref.Phase.FINISHED, "Points decision")
 	judge = Ref.new()
 	judge.phase = Ref.Phase.FIGHT
@@ -128,7 +130,7 @@ func run() -> void:
 		var previous := Ref.Phase.INTRO
 		var paused := 0.0
 		var hits := 0
-		for tick in 13000:
+		for tick in 31000:
 			await physics_frame
 			var judge: Ref = stage.judge
 			closest = minf(

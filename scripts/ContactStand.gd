@@ -296,6 +296,7 @@ func build_controls() -> void:
 	actions.append(action(row, "[E]  В корпус", punch.bind(false), true))
 	actions.append(action(row, "[Z]  По ногам", punch.bind(false, true), true))
 	guard_button = action(row, "[B]  Блок", toggle_guard)
+	action(row, "[F] Стойки", realign)
 	action(row, "[R]  Сброс", reset_pair)
 	action(row, "[M] Спарринг", open_sparring)
 	action(row, "[Tab] Стенд", switch_stand)
@@ -307,6 +308,22 @@ func open_sparring() -> void:
 
 func switch_stand() -> void:
 	get_tree().change_scene_to_file("res://scenes/PhysicsStand.tscn")
+
+
+# Repeated impacts can push the stationary test dummy out of reach.
+func realign() -> void:
+	if attacking or rig.disabled or rival.disabled:
+		return
+	for bot in [rig, rival]:
+		var energy_left: float = bot.stamina
+		var delay: float = bot.regen_delay
+		var guard: bool = bot.guarding
+		bot.reset(bot.heavy, bot.hp)
+		bot.stamina = energy_left
+		bot.regen_delay = delay
+		bot.guarding = guard and bot.can_guard()
+	zone = &""
+	flash = 0
 
 
 func reset_pair() -> void:
@@ -328,6 +345,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				punch(false, true)
 			KEY_B:
 				toggle_guard()
+			KEY_F:
+				realign()
 			KEY_R:
 				reset_pair()
 			KEY_M:

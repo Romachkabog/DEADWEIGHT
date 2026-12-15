@@ -1,7 +1,7 @@
 extends RefCounted
 
 const B = preload("res://scripts/BalanceConfig.gd")
-enum Phase { READY, INTRO, FIGHT, COUNT, CORNER, FINISHED }
+enum Phase { READY, INTRO, FIGHT, COUNT, RETURNING, CORNER, FINISHED }
 
 var phase := Phase.READY
 var round_number := 1
@@ -73,12 +73,20 @@ func finish(index: int, reason: String) -> void:
 
 
 func bell() -> void:
+	record_round()
+	phase = Phase.RETURNING
+
+
+func after_walk() -> void:
+	if phase != Phase.RETURNING:
+		return
 	if round_number < B.ROUNDS:
-		record_round()
 		phase = Phase.CORNER
 		corner_left = B.CORNER_SECONDS
-		return
-	finish(-1 if score[0] == score[1] else (0 if score[0] > score[1] else 1), "По очкам")
+	else:
+		phase = Phase.FINISHED
+		winner = -1 if score[0] == score[1] else int(score[1] > score[0])
+		verdict = "По очкам"
 
 
 func tick(dt: float, upright: Array, armed: Array) -> void:

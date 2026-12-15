@@ -47,9 +47,10 @@ func bell_cases() -> void:
 	check(judge.phase == Phase.COUNT and judge.records.is_empty(), "Bell interrupted knockdown")
 	judge.tick(DT, [true, true], [true, true])
 	check(
-		judge.phase == Phase.CORNER and judge.records[0].downs == [1, 0],
+		judge.phase == Phase.RETURNING and judge.records[0].downs == [1, 0],
 		"Missing last-tick knockdown"
 	)
+	judge.after_walk()
 	judge.next_round()
 	check(
 		judge.knockdowns == [0, 0] and judge.score == [0, B.KNOCKDOWN_POINTS], "Wrong round reset"
@@ -67,6 +68,7 @@ func bell_cases() -> void:
 		judge.phase = Phase.FIGHT
 		judge.remaining = DT
 		judge.tick(DT, [true, true], [true, true])
+		judge.after_walk()
 		judge.next_round()
 	check(
 		judge.phase == Phase.FINISHED and judge.winner == -1 and judge.records.size() == 3,
@@ -81,7 +83,7 @@ func run() -> void:
 	root.add_child(stage)
 	current_scene = stage
 	await process_frame
-	for length in [15, 45, 10]:
+	for length in [45, 10, 15, 30]:
 		press(KEY_T)
 		check(stage.judge.remaining == length, "Round duration selection")
 	stage.loadouts[0].custom.slots[0].priority = 73
@@ -91,17 +93,56 @@ func run() -> void:
 	var a = stage.rig
 	var b = stage.rival
 	j.phase = Phase.FIGHT
-	a.apply_damage(&"ArmL", 100)
+	a.apply_damage(&"ArmL", a.capacity.ArmL)
 	a.apply_damage(&"Torso", 30)
 	a.apply_damage(&"Head", 8)
 	b.apply_damage(&"Head", 3)
 	j.record_hit(0, 3)
 	j.record_hit(1, 38)
+	a.begin_attack(true, false, "R")
 	j.remaining = DT
-	for tick in 5:
+	for tick in 3:
 		await physics_frame
+		if j.phase == Phase.RETURNING:
+			break
+	check(
+		j.phase == Phase.RETURNING and a.attacking and not paused and not corner.visible,
+		"Bell interrupted punch"
+	)
+	var before: Dictionary = a.hp.duplicate()
+	var strikes: int = stage.brains[0].strikes
+	var pelvis = a.pelvis
+	var last: Vector3 = pelvis.global_position
+	for key in [KEY_SPACE, KEY_TAB, KEY_M, KEY_C, KEY_R]:
+		press(key)
+	j.record_hit(1, 100)
+	check(
+		j.score == [3, 38] and stage.judge == j and current_scene == stage and j.corner_left == 0,
+		"Late score, setup or early break"
+	)
+	var max_step := 0.0
+	for tick in ceili((B.RETURN_LIMIT + 0.1) / DT):
+		await physics_frame
+		max_step = maxf(max_step, last.distance_to(a.pelvis.global_position))
+		last = a.pelvis.global_position
 		if j.phase == Phase.CORNER:
 			break
+	check(
+		(
+			not a.attacking
+			and stage.brains[0].strikes == strikes
+			and before == a.hp
+			and j.records.size() == 1
+		),
+		"Late attack/damage or duplicate result"
+	)
+	check(
+		a.pelvis == pelvis and max_step < 0.08 and stage.walk.parked == [true, true],
+		"Fighter teleported or did not arrive"
+	)
+	for i in 2:
+		var end: Vector3 = stage.bots[i].pelvis.global_position.slide(Vector3.UP)
+		check(end.distance_to(stage.Walk.destination(i)) < 0.50, "Wrong corner")
 	check(
 		paused and corner.visible and not stage.keys.visible and j.corner_left == 30,
 		"Corner did not pause arena"
@@ -118,7 +159,7 @@ func run() -> void:
 			and not stage.editor.visible
 			and stage.judge == j
 			and stage.builds == [false, false]
-			and j.round_seconds == 10
+			and j.round_seconds == B.ROUND_SECONDS
 		),
 		"Corner control leak"
 	)
@@ -132,17 +173,19 @@ func run() -> void:
 	corner.adjust(0, &"ArmL", 10)
 	corner.adjust(0, &"Torso", -10)
 	check(
-		p.health.ArmL == 0 and p.health.Torso == 70 and p.remaining == 15,
+		p.health.ArmL == 0 and p.health.Torso == B.TORSO_HP - 30 and p.remaining == 15,
 		"Detached repair or extra refund"
 	)
 	click(corner.boards[0].rows.Torso.five)
 	click(corner.boards[0].rows.Torso.minus)
-	check(p.health.Torso == 74 and p.remaining == 11, "Repair buttons or refund failed")
+	check(
+		p.health.Torso == B.TORSO_HP - 26 and p.remaining == 11, "Repair buttons or refund failed"
+	)
 	corner.adjust(0, &"Torso", 100)
 	corner.adjust(1, &"Head", 5)
 	check(
 		(
-			p.health.Torso == 85
+			p.health.Torso == B.TORSO_HP - 15
 			and p.remaining == 0
 			and q.health.Head == q.capacity.Head
 			and q.remaining == 12
@@ -152,7 +195,7 @@ func run() -> void:
 	corner.boards[0].chip.item_selected.emit(Loadout.CUSTOM)
 	corner.boards[1].chip.item_selected.emit(4)
 	check(
-		stage.installed == [0, 2] and a.hp.Torso == 70 and j.score == [3, 38],
+		stage.installed == [0, 2] and a.hp.Torso == B.TORSO_HP - 30 and j.score == [3, 38],
 		"Unconfirmed changes leaked"
 	)
 	press(KEY_SPACE)
@@ -178,7 +221,12 @@ func run() -> void:
 		"Lost arm respawned"
 	)
 	check(
-		a.hp.Torso == 85 and a.hp.Head == 52 and b.hp.Head == 60 and j.score == [3, 38],
+		(
+			a.hp.Torso == B.TORSO_HP - 15
+			and a.hp.Head == B.HEAD_HP - 8
+			and b.hp.Head == B.HEAD_HP
+			and j.score == [3, 38]
+		),
 		"Damage, repair or score lost"
 	)
 	for tick in 60:
@@ -186,7 +234,7 @@ func run() -> void:
 	j.phase = Phase.FIGHT
 	j.record_hit(0, 25)
 	j.remaining = DT
-	for tick in 5:
+	for tick in ceili((B.RETURN_LIMIT + 0.1) / DT):
 		await physics_frame
 		if j.phase == Phase.CORNER:
 			break
@@ -212,13 +260,18 @@ func run() -> void:
 		"Automatic resume"
 	)
 	check(
-		a.hp.ArmL == 0 and a.hp.Head == 56 and a.hp.Torso == 85 and stage.history.size() == 3,
+		(
+			a.hp.ArmL == 0
+			and a.hp.Head == B.HEAD_HP - 4
+			and a.hp.Torso == B.TORSO_HP - 15
+			and stage.history.size() == 3
+		),
 		"Wrong damage or history after automatic resume"
 	)
 	j.phase = Phase.FIGHT
 	j.record_hit(0, 14)
 	j.remaining = DT
-	for tick in 5:
+	for tick in ceili((B.RETURN_LIMIT + 0.1) / DT):
 		await physics_frame
 		if j.phase == Phase.FINISHED:
 			break

@@ -32,6 +32,7 @@ var recovery_delay := B.REST_TIME
 var on_back := false
 var stagger := 0.0
 var shock := 0.0
+var relaxed := 0.0
 var hp := {}
 var capacity := {}
 var stamina := 100.0
@@ -274,6 +275,7 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}) -> void:
 	for part in get_children():
 		part.free()
 	motors.clear()
+	relaxed = 0.0
 	shoulders.clear()
 	guarding = false
 	bodies.clear()
@@ -512,6 +514,20 @@ func stabilize() -> void:
 	var spin := pelvis.angular_velocity.slide(Vector3.UP)
 	# The simulated reaction wheel supplies bounded torque, including during righting.
 	var torque := (tilt * B.GYRO_GAIN - spin * B.GYRO_DAMP).limit_length(B.GYRO_LIMIT)
+	if dueling and upright():
+		# The ropes resist outward drift over a long exchange.
+		var at := pelvis.global_position
+		var point := Vector2(at.x, at.z)
+		var offset := point - point.clamp(-B.RING_HALF_SIZE, B.RING_HALF_SIZE)
+		if not offset.is_zero_approx():
+			var outward := offset.normalized()
+			var speed := pelvis.linear_velocity
+			var rate := maxf(0, Vector2(speed.x, speed.z).dot(outward))
+			var resistance := (offset * 38.0 + outward * rate * 6.0).limit_length(10.0)
+			pelvis.apply_central_force(-Vector3(resistance.x, 0, resistance.y) * total_mass)
+		torque = (
+			(tilt * B.FIGHT_GAIN - spin * B.FIGHT_DAMP).limit_length(B.FIGHT_LIMIT) * total_mass
+		)
 	if phase == Phase.RISING:
 		var drive := (tilt * B.RIGHTING_GAIN - spin * B.RIGHTING_DAMP).limit_length(
 			B.RIGHTING_LIMIT
@@ -530,10 +546,11 @@ func stabilize() -> void:
 		and (forward_foot.get_contact_count() or rear_foot.get_contact_count())
 	):
 		var turn := wrapf(heading - pelvis.rotation.y, -PI, PI)
+		var turn_limit := B.TURN_LIMIT * (1.0 + relaxed)
 		torque.y = clampf(
-			turn * B.TURN_GAIN - pelvis.angular_velocity.y * B.TURN_DAMP,
-			-B.TURN_LIMIT,
-			B.TURN_LIMIT
+			turn * B.TURN_GAIN * (1.0 + relaxed) - pelvis.angular_velocity.y * B.TURN_DAMP,
+			-turn_limit,
+			turn_limit
 		)
 	pelvis.apply_torque(torque)
 
@@ -588,6 +605,10 @@ func aim(reach: float) -> void:
 		if guarding:
 			targets["Arm" + side] = 1.12
 			targets["Fore" + side] = 2.94
+		if relaxed > 0 and upright():
+			var swing := sin(gait) * stride * (0.12 if front else -0.12)
+			targets["Arm" + side] = lerpf(targets["Arm" + side], -0.18 + swing, relaxed)
+			targets["Fore" + side] = lerpf(targets["Fore" + side], 0.72 + swing, relaxed)
 		if phase == Phase.RISING:
 			var brace := tuck * smoothstep(0, 0.42, phase_time)
 			if on_back:
@@ -765,12 +786,12 @@ func _physics_process(dt: float) -> void:
 				predicted - start_x + velocity * B.STEP_TIME * B.STEP_LEAD, B.STEP_MIN, B.STEP_MAX
 			)
 	if dueling and stride != 0:
-		gait = fmod(gait + dt * TAU / B.GAIT_TIME, TAU)
+		gait = fmod(gait + dt * TAU / lerpf(B.GAIT_TIME, B.RETURN_GAIT, relaxed), TAU)
 	aim(reach)
 	drive_waist(reach)
 	if stagger > 0:
 		stagger -= dt
-	else:
+	if dueling or stagger <= 0:
 		stabilize()
 	for motor in motors:
 		var a: RigidBody3D = motor.get_node(motor.node_a)

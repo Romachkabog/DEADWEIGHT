@@ -66,18 +66,18 @@ const PUNCH_GAIN := 22.0
 const CONTACT_DISTANCE := 1.16
 const LANE_OFFSET := 0.46
 const MIN_IMPULSE := 0.6
-const DAMAGE_FACTOR := 4.65
-const HEAD_HP := 60
-const TORSO_HP := 100
+const DAMAGE_FACTOR := 1.65
+const HEAD_HP := 90
+const TORSO_HP := 150
 const STAGGER_TIME := 0.32
 const SHOCK_PER_IMPULSE := 1.0 / 44.0
 const MAX_SHOCK := 0.23
 
 # Rates are per second. Blocking spends energy on impact.
-const ARM_HP := 46
-const HEAVY_ARM_HP := 80
-const LEG_HP := 22
-const LIGHT_LEG_HP := 14
+const ARM_HP := 72
+const HEAVY_ARM_HP := 120
+const LEG_HP := 44
+const LIGHT_LEG_HP := 28
 const BLOCK_DAMAGE := 0.30
 const BLOCK_RECOIL := 0.25
 const ARMOR_RECOIL := 0.10
@@ -105,15 +105,23 @@ const REACTION_MIN := 0.08
 const REACTION_MAX := 0.16
 const GUARD_TIME := 0.44
 const RESUME_STAMINA := 64.0
-const HEAD_SHOCK := 5.0
-const BODY_SHOCK := 12.0
+# Torque per kg. Heavy arms need more support than the passive balance stand.
+const FIGHT_GAIN := 25.0
+const FIGHT_DAMP := 4.7
+const FIGHT_LIMIT := 7.0
+const HEAD_SHOCK := 11.5
+const BODY_SHOCK := 23.0
+const RING_HALF_SIZE := Vector2(2.35, 1.98)
+const CORNER_MARK := Vector3(2.12, 0, -1.32)
+const RETURN_GAIT := 0.60
+const RETURN_LIMIT := 10.0
 const ROUNDS := 3
-const ROUND_SECONDS := 10.0
-const ROUND_LENGTHS := [ROUND_SECONDS, 15.0, 45.0]
+const ROUND_SECONDS := 30.0
+const ROUND_LENGTHS := [ROUND_SECONDS, 45.0, 10.0, 15.0]
 const CORNER_SECONDS := 30.0
 const REPAIR_POINTS := 15
-# Longer-lived armour for a full match. The single-hit test stand is unchanged.
-const MATCH_DAMAGE_FACTOR := 1.15
+# The manual impact stand still accelerates destruction tests.
+const MATCH_DAMAGE_FACTOR := 0.4
 const COUNT_LIMIT := 10.0
 const DOUBLE_WINDOW := 0.15
 const KNOCKDOWN_POINTS := 10
