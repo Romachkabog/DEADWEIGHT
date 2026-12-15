@@ -103,9 +103,7 @@ const ATTACK_DISTANCE := 1.16
 const RETREAT_DISTANCE := 0.96
 const REACTION_MIN := 0.08
 const REACTION_MAX := 0.16
-const BLOCK_CHANCE := 0.53
 const GUARD_TIME := 0.44
-const COUNTER_CHANCE := 0.6
 const RESUME_STAMINA := 64.0
 const HEAD_SHOCK := 5.0
 const BODY_SHOCK := 12.0
@@ -114,3 +112,12 @@ const COUNT_LIMIT := 10.0
 const DOUBLE_WINDOW := 0.15
 const KNOCKDOWN_POINTS := 10
 const TKO_LIMIT := 3
+
+# Both current builds use the same head. Clock is in MHz, latency in seconds.
+const CPU_CLOCK_MHZ := 100
+const THROTTLE_PER_MHZ := 0.004
+const CHIP_FATIGUE := 40.0
+const CHIP_WEAK_HP := 0.40
+const CHIP_THREAT_RANGE := 1.40
+const CHIP_BACKSTEP_RANGE := 1.60
+const CHIP_REST_RANGE := 1.32

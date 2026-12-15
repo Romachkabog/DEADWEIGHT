@@ -3,18 +3,28 @@ extends RefCounted
 const Rig = preload("res://scripts/ActiveRig.gd")
 const B = preload("res://scripts/BalanceConfig.gd")
 
+const Program = preload("res://scripts/ChipProgram.gd")
+const Action = Program.Action
+
+var program: Program
+var throttle := 0.0
+var active_slot := -1
+var displayed_for := 0.0
+var activations := [0, 0, 0, 0, 0, 0]
 var rng := RandomNumberGenerator.new()
 var wait_time := 0.0
 var guard_time := 0.0
 var resting := false
 var strikes := 0
 var blocks := 0
-var read_attack := false
 var next_hand := "R"
 var reaction := 0.0
 
 
-func _init(seed_value: int) -> void:
+func _init(seed_value: int, configuration: Program = null) -> void:
+	program = configuration.copy() if configuration else Program.new()
+	throttle = program.delay()
+	reaction = throttle
 	rng.seed = seed_value
 	wait_time = rng.randf_range(0.1, 0.45)
 	next_hand = "R" if rng.randf() < 0.5 else "L"
@@ -47,8 +57,9 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	bot.heading = atan2(-delta.z, delta.x)
 	if strikes > 0 or distance < 1.28:
 		wait_time -= dt
-	if not other.attacking:
-		read_attack = false
+	displayed_for -= dt
+	if displayed_for <= 0:
+		active_slot = -1
 	guard_time -= dt
 	reaction -= dt
 	if bot.attacking or not bot.upright():
@@ -64,51 +75,60 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		return
 	if reaction > 0:
 		return
-	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX)
-	if (
-		other.attacking
-		and not read_attack
-		and other.release_time < 0
-		and distance < 1.4
-		and bot.can_guard()
-		and not other.low_target
-	):
-		read_attack = true
-		if rng.randf() < B.BLOCK_CHANCE:
-			guard_time = B.GUARD_TIME
-			bot.guarding = true
-			bot.stride = 0
-			blocks += 1
-			return
-		# Let the glove pass, then try to counter during the return.
-		if rng.randf() < B.COUNTER_CHANCE:
-			wait_time = maxf(wait_time, 0.28)
-			bot.stride = -0.5
-			return
+	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX) + throttle
 	var error := absf(wrapf(bot.heading - bot.pelvis.rotation.y, -PI, PI))
-	if distance < B.RETREAT_DISTANCE or (resting and distance < 1.32):
+	var ready := not resting and wait_time <= 0 and bot.stagger <= 0 and error <= 0.32
+	var index := program.choose(bot, other, distance, ready)
+	if index >= 0:
+		activations[index] += 1
+		active_slot = index
+		displayed_for = 0.65
+		bot.stride = 0
+		match program.slots[index].action:
+			Action.BLOCK:
+				guard_time = B.GUARD_TIME
+				bot.guarding = true
+				blocks += 1
+			Action.BACK:
+				bot.stride = -0.75
+			Action.CLOSE:
+				bot.stride = 1.0
+			Action.REST:
+				resting = true
+				if distance < B.CHIP_REST_RANGE:
+					bot.stride = -0.75
+			_:
+				strike(bot, other, program.slots[index].action)
+		return
+	# Without a matching module the chassis only manages range and stamina.
+	if distance < B.RETREAT_DISTANCE or (resting and distance < B.CHIP_REST_RANGE):
 		bot.stride = -0.75
 	elif resting:
 		bot.stride = 0
 	elif distance > B.ATTACK_DISTANCE:
-		bot.stride = clampf((distance - 1.07) * 3.5, 0.54, 1.0)
+		advance(bot, distance)
 	elif error > 0.32:
 		bot.stride = -0.55
 	else:
 		bot.stride = 0
-		if wait_time <= 0 and bot.stagger <= 0:
-			strike(bot, other)
 
 
-func strike(bot: Rig, other: Rig) -> void:
+func advance(bot: Rig, distance: float) -> void:
+	bot.stride = clampf((distance - 1.07) * 3.5, 0.54, 1.0)
+
+
+func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	var side := next_hand
 	if bot.hp["Arm" + side] == 0:
 		side = "R" if side == "L" else "L"
 	if bot.hp["Arm" + side] == 0:
 		return
 	# Favour a vulnerable target. A high guard leaves the legs exposed.
-	var low := other.guarding or rng.randf() < 0.12
-	var high: bool = not low and (other.hp.Head < 25 or (other.hp.Torso > 25 and rng.randf() < 0.6))
+	var low := target == Action.LEGS
+	var high := target == Action.HEAD
+	if target == Action.ADAPT:
+		low = other.guarding or rng.randf() < 0.12
+		high = not low and (other.hp.Head < 25 or (other.hp.Torso > 25 and rng.randf() < 0.6))
 	bot.begin_attack(high, low, side)
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1

@@ -1,9 +1,15 @@
 extends "res://scripts/ContactStand.gd"
 
+const Program = preload("res://scripts/ChipProgram.gd")
+const Editor = preload("res://scripts/ChipEditor.gd")
 const Brain = preload("res://scripts/BoxerAI.gd")
 const Referee = preload("res://scripts/Referee.gd")
 const Phase = Referee.Phase
 const NAMES := ["Янтарь", "Рубин"]
+var save_path := Program.FILE
+var programs: Array
+var editor: Editor
+var editor_button: Button
 var judge := Referee.new()
 var bots: Array[Rig] = []
 var brains: Array[Brain] = []
@@ -22,6 +28,7 @@ var view_angle := 0.0
 
 
 func _ready() -> void:
+	programs = Program.load_pair(save_path)
 	bots = [rig, rival]
 	for bot in bots:
 		bot.dueling = true
@@ -51,7 +58,7 @@ func prepare() -> void:
 
 func start_bout(bout_seed: int) -> void:
 	prepare()
-	brains = [Brain.new(bout_seed), Brain.new(bout_seed + 1)]
+	brains = [Brain.new(bout_seed, programs[0]), Brain.new(bout_seed + 1, programs[1])]
 	judge.start()
 
 
@@ -126,6 +133,7 @@ func build_controls() -> void:
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var drops := caption(heading, "", 13, WHITE)
 		var setup := caption(board, "", 13, Color("#b4c5d5"))
+		var chip_status := caption(board, "", 13, tint)
 		var meters := {}
 		var labels := {}
 		for part in ZONES:
@@ -144,6 +152,7 @@ func build_controls() -> void:
 			{
 				"drops": drops,
 				"setup": setup,
+				"chip": chip_status,
 				"meters": meters,
 				"labels": labels,
 				"state": state,
@@ -178,14 +187,66 @@ func build_controls() -> void:
 	layer.add_child(keys)
 	build_buttons.append(action(keys, "[1/2] Янтарь", toggle_build.bind(0)))
 	build_buttons.append(action(keys, "[3] Рубин", toggle_build.bind(1)))
+	editor_button = action(keys, "[C] Чипы", open_editor)
 	start_button = action(keys, "[Пробел] Начать бой", start_pressed, true)
 	action(keys, "[R] Сброс", prepare)
 	action(keys, "[M] Вручную", manual)
 	action(keys, "[Tab] Баланс", switch_stand)
+	editor = Editor.new()
+	layer.add_child(editor)
+	editor.applied.connect(apply_programs)
+	editor.cancelled.connect(close_editor)
+	refresh_programs()
+
+
+func refresh_programs() -> void:
+	for i in 2:
+		var chip: Program = programs[i]
+		var extra := roundi(chip.delay() * 1000)
+		var summary := "%s  ·  %d МГц" % [chip.title(), chip.load_mhz()]
+		if extra > 0:
+			summary += "  +%d мс" % extra
+		panels[i].summary = summary
+		panels[i].chip.tooltip_text = "Задержка ЦПУ   +%d мс" % extra
+
+
+func open_editor() -> void:
+	if setup_allowed():
+		editor.open(programs, brains if judge.phase == Phase.FINISHED else [])
+
+
+func close_editor() -> void:
+	editor.hide()
+	editor.drafts = []
+	editor.last_bout = []
+
+
+func apply_programs(pair: Array) -> void:
+	var error := Program.save_pair(pair, save_path)
+	if error != OK:
+		editor.hint.text = "Не удалось записать схемы. " + error_string(error)
+		return
+	programs = pair
+	refresh_programs()
+	close_editor()
+
+
+func _input(event: InputEvent) -> void:
+	if editor and editor.visible:
+		if (
+			event is InputEventKey
+			and event.pressed
+			and not event.echo
+			and event.physical_keycode == KEY_ESCAPE
+		):
+			close_editor()
+			get_viewport().set_input_as_handled()
+		return
+	super(event)
 
 
 func setup_allowed() -> bool:
-	return judge.phase in [Phase.READY, Phase.FINISHED]
+	return not editor.visible and judge.phase in [Phase.READY, Phase.FINISHED]
 
 
 func toggle_build(i: int) -> void:
@@ -204,7 +265,7 @@ func manual() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo:
+	if editor.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	match event.physical_keycode:
 		KEY_1, KEY_2:
@@ -212,6 +273,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				select_build(int(event.physical_keycode == KEY_2))
 		KEY_3:
 			toggle_build(1)
+		KEY_C:
+			open_editor()
 		KEY_SPACE:
 			start_pressed()
 		KEY_R:
@@ -224,6 +287,14 @@ func update_panel(i: int) -> void:
 	var bot := bots[i]
 	var board := panels[i]
 	board.setup.text = "Тяжёлые руки · Лёгкие ноги" if bot.heavy else "Средняя сборка"
+	board.chip.text = board.summary
+	if judge.phase == Phase.FIGHT:
+		var ai := brains[i]
+		if ai.active_slot >= 0:
+			var slot: Dictionary = ai.program.slots[ai.active_slot]
+			board.chip.text = "%02d  ·  %s" % [ai.active_slot + 1, Program.ACTIONS[slot.action]]
+			if ai.throttle > 0:
+				board.chip.text += "  +%d мс" % roundi(ai.throttle * 1000)
 	board.drops.text = "Нокдауны   %d" % judge.knockdowns[i]
 	for part in ZONES:
 		board.meters[part].max_value = bot.capacity[part]
@@ -243,6 +314,7 @@ func update_panel(i: int) -> void:
 func update_board() -> void:
 	var clock_seconds := ceili(judge.remaining)
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
+	editor_button.disabled = not setup_allowed()
 	start_button.disabled = not setup_allowed()
 	start_button.text = (
 		"[Пробел] Реванш" if judge.phase == Phase.FINISHED else "[Пробел] Начать бой"
@@ -251,7 +323,7 @@ func update_board() -> void:
 	result.text = ""
 	match judge.phase:
 		Phase.READY:
-			callout.text = "Выберите сборки и нажмите пробел"
+			callout.text = "Настройте чипы [C] или нажмите пробел"
 			result.text = "Один раунд  ·  %d секунд" % B.ROUND_SECONDS
 		Phase.INTRO:
 			callout.text = "До гонга   %d" % ceili(judge.intro)

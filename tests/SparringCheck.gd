@@ -88,6 +88,8 @@ func referee_cases() -> void:
 func run() -> void:
 	referee_cases()
 	var stage = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+	# Use stock programs even on machines with custom or passive saved tactics.
+	stage.save_path = "user://sparring_default_%d.json" % OS.get_process_id()
 	root.add_child(stage)
 	current_scene = stage
 	check(stage.name == "Sparring" and stage.judge.phase == Ref.Phase.READY, "Missing match setup")
@@ -162,6 +164,9 @@ func run() -> void:
 		for i in 2:
 			attacks[i] += stage.brains[i].strikes
 			blocks[i] += stage.brains[i].blocks
+		press(KEY_C)
+		check(stage.editor.footer.text.contains("Выбор слотов"), "Missing post-match usage")
+		press(KEY_ESCAPE)
 		var final_score: Array = stage.judge.score.duplicate()
 		for tick in 30:
 			await physics_frame
