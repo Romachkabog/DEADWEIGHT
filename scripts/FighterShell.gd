@@ -4,6 +4,7 @@ const B = preload("res://scripts/BalanceConfig.gd")
 const COPPER := Color("#b6653d")
 const INOX := Color("#cbd5da")
 const RUBBER := Color("#13181d")
+var die: CylinderMesh
 
 
 func _init(red: bool) -> void:
@@ -316,67 +317,125 @@ func arm(upper: Node3D, fore: Node3D, side: float, width: float) -> void:
 	build_fist(fore, side, right)
 
 
+# An octagonal cross-section with flats exactly on the supplied bounds.
+# Reuse one die for the forged segments on both hands.
+func segment(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	if not die:
+		die = CylinderMesh.new()
+		die.radial_segments = 8
+		die.rings = 0
+		die.height = 1.
+		die.top_radius = .5 / cos(PI / 8)
+		die.bottom_radius = die.top_radius
+	var part := attach(parent, die, at, color)
+	part.basis = Basis.from_scale(size) * Basis(Vector3.RIGHT, PI / 2) * Basis(Vector3.UP, PI / 8)
+	return part
+
+
 func build_fist(fore: Node3D, side: float, right: int) -> void:
 	slot = Kit.FIST_L + right
-	var size := kit.fist_width(right)
-	# Wrist and knuckle surfaces share the collider's centre and full width.
-	var palm := mount(fore, Vector3(0, -B.LOWER_ARM * .5, 0), Vector3.ONE * size)
-	drum(palm, Vector3(0, .46, 0), .33, .27, STEEL, true)
-	# Inner curled fingers, thumb and the flexible wrist seal stay visible from the side.
-	plate(palm, Vector3(.322, .064, -side * .265), Vector3(.347, .551, .419), accent, .83, -.32)
-	for k in 3:
-		bar(palm, Vector3(.389, -.171, (k - 1) * .243), Vector3(.157, .261, .216), RUBBER, -.10)
-	drum(palm, Vector3(0, .456, 0), .401, .092, FRAME, true)
-	match kit.models[slot]:
-		0:
-			drum(palm, Vector3(0, .199, 0), .346, .445, FRAME, true)
-			drum(palm, Vector3(0, -.177, 0), .513, .486, enamel, true)
-			drum(palm, Vector3(0, -.437, 0), .475, .122, STEEL, true)
-			drum(palm, Vector3(0, -.492, 0), .325, .03, FRAME, true)
-		1:
-			plate(palm, Vector3(0, .047, 0), Vector3(.956, .87, .945), accent, .60, -.1)
-			plate(palm, Vector3(0, -.239, 0), Vector3(.733, .505, .921), enamel, .61)
-			drum(palm, Vector3(0, .288, 0), .472, .092, light, true)
-		2:
-			bar(palm, Vector3(0, .075, 0), Vector3(.756, .684, .898), enamel)
-			for j in 4:
-				bar(
+	var model: int = kit.models[slot]
+	var palm := mount(fore, Vector3(0, -B.LOWER_ARM * .5, 0), Vector3.ONE * kit.fist_width(right))
+	palm.name = "Fist"
+	# Glove space is a unit cube. -Y strikes, +X is the curled side.
+	# A narrow palm ends at y=-.17, leaving a separate bay for each digit.
+	drum(palm, Vector3(0, .43, 0), .336, .14, STEEL, true)
+	drum(palm, Vector3(0, .337, 0), .376, .046, FRAME, true)
+	segment(palm, Vector3(-.082, .072, 0), Vector3(.456, .484, .88), RUBBER)
+	var metal: Color = [STEEL, INOX, BRASS, TITANIUM, STEEL, INOX][model]
+	var trim: Color = [COPPER, light, STEEL, light, BRASS, light][model]
+	for i in 4:
+		var lane := mount(palm, Vector3(0, 0, side * (i - 1.5) * .239))
+		lane.name = "Finger%d" % i
+		var width := .223 if model != 4 else .233
+		var drop := .031 if i == 3 and model != 4 else 0.
+		# The first two pads reach the contact plane. Recess the little finger.
+		var face := -.5 + drop
+		var top := face + .045
+		segment(lane, Vector3(-.158, (top - .17) * .5, 0), Vector3(.584, -.17 - top, width), metal)
+		var tip := mount(lane, Vector3(-.158, face, 0))
+		tip.name = "Knuckle"
+		match model:
+			0:
+				drum(tip, Vector3(0, .031, 0), .108, .028, FRAME, true)
+				drum(tip, Vector3(0, .0085, 0), .078, .017, COPPER, true)
+			1:
+				for x in [-.063, .063]:
+					bar(tip, Vector3(x, .0225, 0), Vector3(.088, .045, .173), accent)
+				bar(tip, Vector3(0, .03, 0), Vector3(.03, .03, .144), light)
+			2:
+				bar(tip, Vector3(0, .031, 0), Vector3(.236, .028, .188), FRAME)
+				bar(tip, Vector3(0, .0085, 0), Vector3(.192, .017, .149), BRASS)
+			3:
+				dome(tip, Vector3(0, .0225, 0), Vector3(.236, .045, .207), enamel)
+			4:
+				bar(tip, Vector3(0, .0225, 0), Vector3(.236, .045, .23), FRAME)
+			5:
+				drum(tip, Vector3(0, .028, 0), .103, .034, FRAME, true)
+				drum(tip, Vector3(0, .0055, 0), .062, .011, light, true)
+		segment(
+			lane,
+			Vector3(.311, -.346 + drop * .5, 0),
+			Vector3(.354, .28 - drop, width),
+			enamel if model != 2 else BRASS
+		)
+		segment(
+			lane,
+			Vector3(.321, -.109, 0),
+			Vector3(.323, .194, width * .9),
+			FRAME if model % 2 == 0 else STEEL
+		)
+		if model % 2 == 0:
+			bar(lane, Vector3(.494, -.345, 0), Vector3(.012, .08, width * .68), trim)
+		else:
+			bar(lane, Vector3(.494, -.336, 0), Vector3(.012, .038, width * .74), light)
+	# The thumb folds across the fingers on the index side. Mirror the
+	# entire joint, including its exposed bearing, for the other wrist.
+	var thumb := mount(palm, Vector3(.32, .153, -side * .173))
+	thumb.name = "Thumb"
+	segment(thumb, Vector3(0, 0, -side * .139), Vector3(.342, .302, .305), enamel)
+	segment(thumb, Vector3(.011, -.021, side * .16), Vector3(.322, .25, .287), metal)
+	drum(thumb, Vector3(0, 0, -side * .308), .091, .031, FRAME)
+	drum(thumb, Vector3(0, 0, -side * .325), .046, .003, trim)
+	# Dorsal armour has its own volume behind the palm, clear of the knuckles.
+	match model:
+		0:  # Puck — cylindrical bearing with a copper axle.
+			segment(palm, Vector3(-.401, .069, 0), Vector3(.182, .475, .886), enamel)
+			for sign_z in [-1., 1.]:
+				drum(palm, Vector3(-.123, .063, .461 * sign_z), .181, .035, FRAME)
+				drum(palm, Vector3(-.123, .063, .489 * sign_z), .105, .021, COPPER)
+		1:  # Stinger — separated, illuminated vanes.
+			for i in 3:
+				var z := (i - 1) * .304
+				segment(
 					palm,
-					Vector3(.099, -.323, -.35 + j * .234),
-					Vector3(.621, .354, .20),
-					BRASS,
-					.035
+					Vector3(-.404, .063, z),
+					Vector3(.188, .458, .271),
+					enamel if i != 1 else INOX
 				)
-				bar(palm, Vector3(-.24, -.26, -.35 + j * .234), Vector3(.389, .385, .205), FRAME)
-		3:
-			dome(palm, Vector3(0, -.006, 0), Vector3(.957, .985, 1.02), enamel)
-			for j in 2:
-				bar(
-					palm,
-					Vector3(-.068 + j * .19, .007, side * .462),
-					Vector3(.087, .534, .043),
-					light,
-					.3
+				bar(palm, Vector3(-.499, .052, z), Vector3(.002, .187, .103), light)
+		2:  # Brass — one spine per knuckle.
+			for i in 4:
+				segment(
+					palm, Vector3(-.402, .045, (i - 1.5) * .239), Vector3(.184, .429, .195), enamel
 				)
-		4:
-			bar(palm, Vector3(0, .19, 0), Vector3(.82, .48, .814), FRAME)
-			for j in 2:
-				bar(
-					palm,
-					Vector3(0, -.063 - j * .274, 0),
-					Vector3(.928, .23, 1.),
-					enamel if j == 0 else STEEL
-				)
-			for i in [-1., 1.]:
-				drum(palm, Vector3(.281 * i, -.07, side * .498), .069, .043, FRAME)
-				bar(palm, Vector3(.37 * i, .072, 0), Vector3(.082, .492, .893), BRASS)
-		5:
-			plate(palm, Vector3.ZERO, Vector3(.82, .953, .92), INOX, 1.09)
-			dome(palm, Vector3(0, -.085, .211 * side), Vector3(.975, .78, .62), enamel)
-			drum(palm, Vector3(0, -.078, .521 * side), .222, .036, FRAME)
-			drum(palm, Vector3(0, -.078, .541 * side), .116, .038, light)
-			for k in 3:
-				bar(palm, Vector3(.024, -.449, (k - 1) * .23), Vector3(.61, .118, .205), STEEL)
+			bar(palm, Vector3(-.367, .285, 0), Vector3(.163, .049, .817), BRASS)
+		3:  # Comet — domed fairing and a light band.
+			dome(palm, Vector3(-.405, .069, 0), Vector3(.19, .469, .981), enamel)
+			for sign_z in [-1., 1.]:
+				segment(palm, Vector3(-.079, .061, sign_z * .463), Vector3(.388, .338, .041), INOX)
+				bar(palm, Vector3(-.079, .061, sign_z * .49), Vector3(.203, .04, .013), light)
+		4:  # Sledge — slab armour and retaining straps.
+			bar(palm, Vector3(-.394, .068, 0), Vector3(.168, .475, .991), enamel)
+			for sign_z in [-1., 1.]:
+				bar(palm, Vector3(-.489, .068, sign_z * .312), Vector3(.022, .475, .087), BRASS)
+				segment(palm, Vector3(-.082, .063, sign_z * .47), Vector3(.452, .42, .06), STEEL)
+		5:  # Meteor — twin shells and a lit side hub.
+			for sign_z in [-1., 1.]:
+				segment(palm, Vector3(-.404, .07, sign_z * .233), Vector3(.188, .475, .45), enamel)
+				drum(palm, Vector3(-.082, .069, sign_z * .462), .222, .044, INOX)
+				drum(palm, Vector3(-.082, .069, sign_z * .49), .161, .012, FRAME)
+				drum(palm, Vector3(-.082, .069, sign_z * .498), .091, .004, light)
 
 
 func leg(thigh: Node3D, shin: Node3D, foot: Node3D, side: float, width: float) -> void:

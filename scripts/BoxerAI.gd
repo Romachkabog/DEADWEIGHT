@@ -42,6 +42,7 @@ func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_
 
 
 func stop(bot: Rig) -> void:
+	bot.tracking_error = 0.
 	bot.sidestep = 0.0
 	bot.stride = 0.0
 	bot.guarding = false
@@ -86,6 +87,24 @@ func circle(bot: Rig, other: Rig, distance: float, dt: float) -> void:
 		bot.sidestep = clampf(-at.dot(tangent) * 1.4, -1.2, 1.2)
 
 
+func evade_high(bot: Rig, other: Rig) -> void:
+	if (
+		not other.attacking
+		or not other.high_target
+		or other.release_time >= 0
+		or other.extension > .64
+	):
+		return
+	# Move across the incoming line unless that would move into the ropes.
+	var side := 1. if other.hand == "R" else -1.
+	var at := bot.pelvis.global_position
+	var tangent := bot.pelvis.global_basis.z.slide(Vector3.UP).normalized()
+	var projected := at + tangent * side * .45
+	if absf(projected.x) > B.RING_HALF_SIZE.x or absf(projected.z) > B.RING_HALF_SIZE.y:
+		side = -signf(at.dot(tangent))
+	bot.evade(side)
+
+
 func decide(bot: Rig, other: Rig, dt: float) -> void:
 	# Both rigs face local +X. Track the rival's pelvis on the canvas.
 	var delta := (
@@ -95,7 +114,11 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	var distance := delta.length()
 	var desired := atan2(-delta.z, delta.x)
 	# Committed punches cannot track a circling opponent indefinitely.
-	var turn_rate := 0.22 if bot.attacking else (0.62 if bot.guarding else 2.85)
+	var error := absf(angle_difference(bot.pelvis.rotation.y, desired))
+	bot.tracking_error = error
+	var lean := bot.pelvis.basis.y.angle_to(Vector3.UP)
+	var turn_rate := .22 if bot.attacking else (1.65 if bot.guarding else 3.4)
+	turn_rate *= 1. - .66 * smoothstep(.14, .38, lean)
 	bot.heading = rotate_toward(bot.heading, desired, dt * turn_rate)
 	if bot.upright() and not bot.attacking:
 		circle(bot, other, distance, dt)
@@ -116,7 +139,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		stop(bot)
 		return
 	# Replant and face the opponent before chasing past their shoulder.
-	if absf(angle_difference(bot.pelvis.rotation.y, desired)) > .49 and distance > .84:
+	if error > .49 and distance > .84:
 		bot.stride = -.25 if distance < 1.10 else 0.
 		bot.sidestep = 0.
 		bot.guarding = false
@@ -127,7 +150,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	if bot.stamina >= B.RESUME_STAMINA:
 		resting = false
 	# Leave a clinch before accepting another attack or lifting the guard.
-	if distance < 0.835 or bot.yielding or other.airborne > 0.085:
+	if distance < 0.872 or bot.yielding or other.airborne > 0.085:
 		clear_time = 0.44
 	if clear_time > 0.0:
 		clear_time = maxf(0.0, clear_time - dt)
@@ -137,6 +160,10 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		bot.sidestep = direction * .75
 		return
 	bot.guarding = guard_time > 0 and bot.can_guard()
+	if bot.evading:
+		bot.stride = 0
+		bot.sidestep = 0
+		return
 	if bot.guarding:
 		bot.stride = 0
 		bot.sidestep *= .66
@@ -149,7 +176,6 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	if reaction > 0:
 		return
 	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX) + throttle
-	var error := absf(wrapf(desired - bot.pelvis.rotation.y, -PI, PI))
 	var ready := (
 		not resting
 		and wait_time <= 0
@@ -170,7 +196,9 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				guard_time = B.GUARD_TIME
 				bot.guarding = true
 				blocks += 1
+				evade_high(bot, other)
 			Action.BACK:
+				evade_high(bot, other)
 				bot.stride = -0.75
 			Action.CLOSE:
 				advance(bot, distance)
@@ -195,7 +223,10 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 
 
 func advance(bot: Rig, distance: float) -> void:
-	bot.stride = clampf((distance - .98) * 3.75, 0.47, 1.24)
+	# Account for the remaining travel of the current step before closing.
+	var closing := bot.pelvis.linear_velocity.dot(bot.pelvis.global_basis.x)
+	var gap := distance - .985 - maxf(0., closing) * .23
+	bot.stride = clampf(gap * 3.4, .45, 1.14) if gap > .042 else 0.
 
 
 func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:

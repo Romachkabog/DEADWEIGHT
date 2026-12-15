@@ -149,8 +149,7 @@ func start_walk() -> void:
 		gong.play()
 	keys.hide()
 	for i in 2:
-		bots[i].guarding = false
-		brains[i].guard_time = 0
+		brains[i].stop(bots[i])
 
 
 func show_decision() -> void:

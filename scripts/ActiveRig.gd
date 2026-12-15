@@ -2,6 +2,7 @@ extends Node3D
 const B = preload("res://scripts/BalanceConfig.gd")
 const Shell = preload("res://scripts/BoxerShell.gd")
 const FighterShell = preload("res://scripts/FighterShell.gd")
+const Footwork = preload("res://scripts/Footwork.gd")
 var shell: Shell
 
 const FLOOR_LAYER := 1
@@ -28,7 +29,11 @@ var dueling := false
 var hand := "R"
 var connected := false
 var stride := 0.0
-var gait := 0.0
+var feet := Footwork.new()
+var tracking_error := 0.0
+var evading: bool:
+	get:
+		return feet.dodge_time > 0.
 var heading := 0.0
 var recovery_delay := B.REST_TIME
 var on_back := false
@@ -71,10 +76,7 @@ var waist: Generic6DOFJoint3D
 const Kit = preload("res://scripts/RobotKit.gd")
 var kit: Kit
 var step_rate := 1.0
-var gait_drive := 0.0
 var sidestep := 0.0
-var side_drive := 0.0
-var pivot_drive := 0.0
 var leg_drives := {}
 var sway := {}
 var line := {}
@@ -193,12 +195,21 @@ func drive_waist(reach: float) -> void:
 		twist = (0.32 if hand == "R" else 0.44) * drive - (0.08 if hand == "R" else 0.20) * windup
 	elif low_target:
 		twist = -0.19 * reach - 0.105 * windup
-	var target := Basis.from_euler(
-		Vector3(
-			clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN),
-			twist * (1 if hand == "R" else -1),
-			targets["Torso"]
+	var roll := clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN)
+	var correction := Basis.IDENTITY
+	if kit and upright():
+		# Counter-roll in the moving hip frame, even when facing the ropes.
+		var up := pelvis.basis.inverse() * Vector3.UP
+		var level := Quaternion(Vector3.UP, up)
+		correction = Basis(
+			Quaternion.IDENTITY.slerp(
+				level, minf(1., B.COUNTER_LEAN / maxf(.001, level.get_angle()))
+			)
 		)
+		roll = feet.slip * B.DODGE_ROLL
+	var target := (
+		correction
+		* Basis.from_euler(Vector3(roll, twist * (1 if hand == "R" else -1), targets["Torso"]))
 	)
 	servo(
 		waist,
@@ -361,7 +372,6 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 		shell = FighterShell.new(opponent) if dueling else Shell.new(opponent)
 	shell.kit = kit
 	step_rate = kit.pace() if kit else 1.0
-	gait_drive = 0.0
 	airborne = 0.0
 	yielding = false
 	release_guard = 0.0
@@ -372,8 +382,6 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 	shoulders.clear()
 	leg_drives.clear()
 	sidestep = 0
-	side_drive = 0
-	pivot_drive = 0
 	punch_node = null
 	loop_punch = false
 	guarding = false
@@ -384,7 +392,8 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 	hand = "R"
 	connected = false
 	stride = 0
-	gait = 0
+	feet = Footwork.new()
+	tracking_error = 0.0
 	heading = 0
 	recovery_delay = B.REST_TIME
 	stamina = 100.0
@@ -493,6 +502,24 @@ func yield_arms(value: bool) -> void:
 	for joint in shoulders.values():
 		for axis in ["x", "y", "z"]:
 			joint.set("angular_drive_%s/torque_limit" % axis, 54.0 if value else B.WAIST_TORQUE)
+
+
+# The hips move over a planted foot. No collision mask or hit rules change.
+func evade(side: float) -> void:
+	if (
+		is_zero_approx(side)
+		or feet.cooldown > 0
+		or stamina < B.DODGE_COST
+		or not upright()
+		or attacking
+		or stagger > 0
+		or yielding
+	):
+		return
+	if not planted() or pelvis.basis.y.y < .98 or relaxed > 0.:
+		return
+	feet.evade(side)
+	spend(B.DODGE_COST)
 
 
 func can_guard() -> bool:
@@ -604,6 +631,7 @@ func change_phase(next: Phase) -> void:
 			foot.physics_material_override.friction = 0.32 if next == Phase.RISING else 1.0
 	phase = next
 	if next == Phase.FALLING:
+		feet = Footwork.new()
 		airborne = 0.0
 		release_guard = 0.0
 		yield_arms(false)
@@ -705,12 +733,7 @@ func stabilize() -> void:
 		# Large soles resist yaw. A pivot unloads alternating heels while the
 		# drive budget scales with the weight supported by the remaining foot.
 		var scale_turn := clampf(total_mass / 106., .87, 1.58)
-		var turn_limit := B.TURN_LIMIT * (1.0 + relaxed + absf(side_drive) * .58) * scale_turn
-		var pivot := smoothstep(.14, .46, absf(turn)) * (1. - relaxed)
-		var traction := lerpf(1., .36, pivot)
-		for foot in [forward_foot, rear_foot]:
-			if foot.physics_material_override.friction != traction:
-				foot.physics_material_override.friction = traction
+		var turn_limit := B.TURN_LIMIT * (1.0 + relaxed + absf(feet.intent.y) * .58) * scale_turn
 		torque.y = clampf(
 			(
 				(turn * B.TURN_GAIN * (1.0 + relaxed) - pelvis.angular_velocity.y * B.TURN_DAMP)
@@ -830,7 +853,7 @@ func aim(reach: float) -> void:
 			targets["Arm" + side] = -0.48
 			targets["Fore" + side] = 1.28
 		if relaxed > 0 and upright():
-			var swing := sin(gait) * stride * (0.12 if front else -0.12)
+			var swing := feet.offset.x * (-1. if front else 1.)
 			targets["Arm" + side] = lerpf(targets["Arm" + side], -0.18 + swing, relaxed)
 			targets["Fore" + side] = lerpf(targets["Fore" + side], 0.72 + swing, relaxed)
 		if phase == Phase.RISING:
@@ -845,7 +868,7 @@ func aim(reach: float) -> void:
 			else:
 				targets["Arm" + side] = 0.72 * brace
 				targets["Fore" + side] = lerpf(guard, 1.86, brace)
-		var stance := 0.139 if kit and upright() else B.STANCE
+		var stance := B.BOXING_STANCE if kit and upright() else B.STANCE
 		var x := stance + advance if front else -stance
 		var height := (
 			B.HIP_HEIGHT
@@ -861,14 +884,18 @@ func aim(reach: float) -> void:
 			height = maxf(height, minf(B.HIP_HEIGHT + 0.039, clearance - 0.045))
 		sway[side] = 0.0
 		if dueling and upright():
-			var cycle := gait + (0.0 if front else PI)
-			x -= cos(cycle) * gait_drive * B.STRIDE_LENGTH
-			var lateral := -cos(cycle) * side_drive * B.STEP_SIDE
+			var sign_z := 1 if front else -1
+			x += feet.offset.x * sign_z
+			if evading:
+				height = maxf(
+					height - absf(feet.slip) * B.DODGE_DROP,
+					minf(height, pelvis.position.y - B.ANKLE_Y - .032)
+				)
+			var lateral := feet.offset.y * sign_z + feet.transfer - feet.slip * B.DODGE_SHIFT
+			if feet.swing == sign_z:
+				height -= feet.lift
 			sway[side] = -atan2(lateral, height)
-			var drive := maxf(
-				.79 * pivot_drive, minf(1.20, Vector2(side_drive, gait_drive).length())
-			)
-			height -= maxf(0., sin(cycle) - .15) * drive * B.STRIDE_LIFT
+			height = Vector2(lateral, height).length()
 		var dx := (
 			x
 			- (
@@ -984,7 +1011,10 @@ func attack_motion(dt: float) -> float:
 		return 0.0
 	strike_time += dt * drive_rate(StringName("Arm" + hand))
 	var draw_time := (B.JAB_DRAW if hand == "R" else B.CROSS_DRAW) if kit else B.DRAW
-	if kit and is_instance_valid(punch_node) and extension < .48 and release_time < 0:
+	# A head shot commits at the end of the wind-up. The neck can move
+	# faster than a fully extending arm can correct its aim.
+	var tracking := strike_time <= draw_time if high_target else extension < .48
+	if kit and is_instance_valid(punch_node) and tracking and release_time < 0:
 		# Commit before contact. Moving off the line can make the punch miss.
 		var lead := punch_node.linear_velocity.limit_length(1.3) * .06
 		punch_point = to_local(punch_node.global_position + lead)
@@ -1061,25 +1091,20 @@ func _physics_process(dt: float) -> void:
 			step_length = clampf(
 				predicted - start_x + velocity * B.STEP_TIME * B.STEP_LEAD, B.STEP_MIN, B.STEP_MAX
 			)
-	if dueling:
-		gait_drive = move_toward(gait_drive, stride if upright() else 0.0, dt * 6.5)
-		side_drive = move_toward(side_drive, sidestep if upright() else 0., dt * 6.5)
-		var turn := absf(angle_difference(heading, pelvis.rotation.y))
-		var pivot := smoothstep(.19, .56, turn) if upright() and not attacking else 0.0
-		pivot_drive = move_toward(pivot_drive, pivot, dt * 6.5)
-		if gait_drive != 0 or side_drive != 0 or pivot_drive > 0:
-			gait = fmod(
-				(
-					gait
-					+ (
-						dt
-						* TAU
-						* lerpf(step_rate, 1.0, relaxed)
-						/ lerpf(B.GAIT_TIME, B.RETURN_GAIT, relaxed)
-					)
-				),
-				TAU
-			)
+	if dueling and upright():
+		var turn := maxf(tracking_error, absf(angle_difference(pelvis.rotation.y, heading)))
+		if attacking:
+			turn = 0.
+		feet.tick(
+			dt,
+			Vector2(stride, sidestep),
+			turn,
+			pelvis.basis.y.angle_to(Vector3.UP),
+			step_rate,
+			relaxed,
+			forward_foot.get_contact_count() > 0,
+			rear_foot.get_contact_count() > 0
+		)
 	aim(reach)
 	drive_waist(reach)
 	drive_legs()

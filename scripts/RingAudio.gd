@@ -128,7 +128,7 @@ func footsteps(bots: Array, dt: float) -> void:
 				and not planted[index]
 				and cooldown[i] <= 0
 				and bot.upright()
-				and maxf(absf(bot.stride), absf(bot.sidestep)) > 0.12
+				and bot.feet.swing == (1 if side == 0 else -1)
 			):
 				var pitch := clampf(1.30 - foot.mass * 0.055, 0.80, 1.12)
 				play(

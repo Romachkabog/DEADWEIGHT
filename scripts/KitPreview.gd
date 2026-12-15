@@ -108,6 +108,7 @@ func build(kit: Kit, red: bool, index: int) -> void:
 		pose["Fore" + side] = Transform3D(lower, elbow - lower.y * B.LOWER_ARM * .5)
 	for body in rig.bodies:
 		var link := Node3D.new()
+		link.name = body.name
 		link.transform = pose.get(body.name, body.transform)
 		model.add_child(link)
 		for child in body.get_children():
@@ -130,8 +131,19 @@ func view() -> void:
 	turntable.rotation.y = yaw - PI / 2
 	var focus: float = [1.86, 1.44, 1.39, 1.39, 1.04, 1.04, 0.54, 0.54, 0.16, 0.16][selected]
 	var h := lerpf(1.05, focus, (zoom - 1.0) / .85)
-	camera.position = Vector3(0, h + 0.47, 4.52 / zoom)
-	camera.look_at(Vector3(0, h, 0))
+	var target := Vector3(0, h, 0)
+	var eye := Vector3(0, .47, 4.52 / zoom)
+	if selected in [Kit.FIST_L, Kit.FIST_R]:
+		var fist := (
+			model.get_node_or_null("ForeL/Fist" if selected == Kit.FIST_L else "ForeR/Fist")
+			as Node3D
+		)
+		if fist:
+			var close := smoothstep(1.28, 1.85, zoom)
+			target = target.lerp(fist.global_position, close)
+			eye = eye.lerp(Vector3(0, -.08, .68), close)
+	camera.position = target + eye
+	camera.look_at(target)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
