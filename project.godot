@@ -1,0 +1,12 @@
+config_version=5
+[application]
+config/name="DEADWEIGHT"
+run/main_scene="res://scenes/Stand.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+[display]
+window/size/viewport_width=1100
+window/size/viewport_height=680
+window/stretch/mode="canvas_items"
+[rendering]
+renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.035,0.055,0.063,1)
