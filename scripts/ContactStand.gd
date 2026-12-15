@@ -42,9 +42,14 @@ const ZONES := {
 var actions: Array[Button] = []
 var sparks: Array[MeshInstance3D] = []
 var flare: OmniLight3D
+const RingAudio = preload("res://scripts/RingAudio.gd")
+var sounds: RingAudio
 
 
 func _ready() -> void:
+	if DisplayServer.get_name() != "headless":
+		sounds = RingAudio.new()
+		add_child(sounds)
 	rig.sparring = true
 	super()
 	select_build(0)
@@ -100,6 +105,8 @@ func read_glove() -> void:
 
 
 func show_hit(hit: Hit) -> void:
+	if sounds:
+		sounds.impact(hit.impulse, hit.blocked)
 	zone = hit.zone
 	impulse = hit.impulse
 	damage = hit.damage

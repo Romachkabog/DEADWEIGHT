@@ -99,6 +99,9 @@ func prepare() -> void:
 
 func reset_ring(plans: Array = []) -> void:
 	walk = null
+	if sounds:
+		sounds.reset()
+		gong.stop()
 	focus = Vector3.ZERO
 	zoom = 1.08
 	view_angle = 0.0
@@ -126,6 +129,8 @@ func start_brains() -> void:
 		var chip: Program = loadouts[i].make_chip(installed[i])
 		brains.append(Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip))
 	history.append(brains)
+	if sounds:
+		sounds.play(RingAudio.Cue.READY, -10)
 
 
 func start_walk() -> void:
@@ -186,13 +191,27 @@ func _physics_process(dt: float) -> void:
 		if judge.corner_left <= 0.000001:
 			advance_round()
 		return
+	if sounds:
+		sounds.footsteps(bots, dt)
 	if judge.phase == Phase.RETURNING:
 		if walk.tick(bots, dt):
 			finish_walk()
 		return
 	if judge.phase == Phase.FIGHT:
 		resolve_impacts()
+	var previous := judge.phase
+	var intro_second := ceili(judge.intro)
+	var count_second := floori(judge.elapsed)
 	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
+	if sounds:
+		if previous == Phase.INTRO:
+			if judge.phase == Phase.FIGHT:
+				gong.play()
+			elif ceili(judge.intro) < intro_second:
+				sounds.play(RingAudio.Cue.READY, -10, 1.12)
+		elif previous == Phase.COUNT and floori(judge.elapsed) > count_second:
+			var urgent := judge.elapsed >= 8.0
+			sounds.play(RingAudio.Cue.COUNT, -7 if urgent else -10, 1.25 if urgent else 1.0)
 	if judge.phase == Phase.RETURNING:
 		start_walk()
 		return
