@@ -15,7 +15,7 @@ const STEP_TIME := 0.38
 const STRIKE_TIME := 0.48
 const RETURN_TIME := 0.8
 
-# Planar joint test. Angles in radians, motor impulse in N m s.
+# Joint drives. Angles in radians, motor impulse in N m s.
 const SEGMENT := 0.49
 const HIP_HEIGHT := 0.91
 const HIP_X := -0.035
@@ -36,3 +36,21 @@ const STEP_LEAD := 0.65
 const STEP_MIN := 0.15
 const STEP_MAX := 0.36
 const HIP_FOLLOW := 0.28
+
+# Three-axis waist drive and lateral balance.
+const WAIST_TORQUE := 650.0
+const TWIST := 0.26
+const COUNTER_LEAN := 0.26
+const SIDE_PUSH := 88.0
+const HARD_PUSH := 235.0
+const GYRO_GAIN := 820.0
+const GYRO_DAMP := 210.0
+const GYRO_LIMIT := 150.0
+const FALL_COS := 0.78
+const REST_TIME := 0.85
+const RIGHTING_GAIN := 17.0
+const RIGHTING_DAMP := 5.2
+const RIGHTING_LIMIT := 13.0
+const FOOT_HALF_WIDTH := 0.125
+const SOLE_TOLERANCE := 0.018
+const STABLE_TIME := 0.25
