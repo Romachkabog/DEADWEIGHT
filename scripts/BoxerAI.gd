@@ -151,7 +151,7 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 	if head:
 		# Large boots meet the opponent sooner. Commit before the next
 		# knee lift can run into the defender's stance.
-		reach = .835 + .145 * maxf(0., 1. - bot.step_rate) if entry == Action.RAM else .71
+		reach = .835 + .40 * maxf(0., 1. - bot.step_rate) if entry == Action.RAM else .745
 	var trigger := reach + clampf(closing, 0., 1.25) * .10
 	var unsafe := not bot.mobile() or bot.yielding or bot.stagger > 0. or other.airborne > .085
 	if head and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO:
@@ -164,7 +164,8 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 		return
 	bot.sidestep = 0.
 	bot.stride = 1.48
-	bot.head_entry = head and distance < 1.19
+	# Slower frames need more time to clear the visor before the final plant.
+	bot.head_entry = head and distance < 1.34 + .30 * maxf(0., 1. - bot.step_rate)
 	if distance > trigger:
 		return
 	var action := entry

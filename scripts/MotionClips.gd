@@ -28,13 +28,13 @@ const RUN := [
 	Vector4(.9, 1.015, .039, .036),
 	Vector4(1., 1., 0., .068)
 ]
-# Normalized time, heel pitch, hip counterrotation, forearm pump.
+# Normalized time, heel pitch and hip counterrotation.
 const SPRINT := [
-	Vector4(0., -.18, -.07, -.15),
-	Vector4(.25, -.61, -.08, -.24),
-	Vector4(.54, -.27, .02, .04),
-	Vector4(.81, .125, .09, .26),
-	Vector4(1., 0., .07, .15)
+	Vector4(0., -.18, -.07, 0.),
+	Vector4(.25, -.61, -.08, 0.),
+	Vector4(.54, -.27, .02, 0.),
+	Vector4(.81, .125, .09, 0.),
+	Vector4(1., 0., .07, 0.)
 ]
 
 # Strike tracks: phase after the draw, reach, knee load, hip drive.
@@ -67,6 +67,14 @@ const LUNGE := [
 	Vector4(.56, .62, .09, .78),
 	Vector4(.85, .96, 0., .99),
 	Vector4(1., 1., 0., 1.)
+]
+# Foot extension after chamber. Knee and hip angles follow the same reach.
+const KICK := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.25, .07, 0., 0.),
+	Vector4(.58, .54, 0., 0.),
+	Vector4(.90, .99, 0., 0.),
+	Vector4(1., 1., 0., 0.)
 ]
 # Ram: leading shoulder dips, visor follows, and the rear leg extends.
 # Channels are chest pitch, visor pitch and horizontal weight transfer.

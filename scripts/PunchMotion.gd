@@ -130,7 +130,7 @@ static func pose(
 		punch.x += .20 * arc
 		return punch
 	if kind == UPPERCUT:
-		var scoop := Vector4(-.07, 1.67, .24 * side, .10 * side)
+		var scoop := Vector4(.13, 1.84, .24 * side, .10 * side)
 		var finish := Vector4(lift - .33, .85, bearing + .085 * side, 0.)
 		if returning:
 			return guard.lerp(finish, reach)
@@ -155,9 +155,16 @@ static func pose(
 			punch.x += .44 * arc
 			punch.y -= .21 * arc
 		return punch
-	var flex := lerpf(2.42, .105, smoothstep(.04, 1., reach))
+	# Lead with the upper arm. Unfold the elbow after the shoulder has moved.
+	var flex := lerpf(guard.y, .105, smoothstep(.145, .97, reach))
 	var pitch := lerpf(rest, lift - .055, reach)
-	pitch += load * (.18 if kind == RUSH else .06)
-	pitch += arc * (.53 if high else (-.075 if not low else .02))
+	if low:
+		# Preserve the clearance underneath the opponent's lowered elbow.
+		flex = lerpf(2.42, .105, smoothstep(.04, 1., reach))
+		pitch += load * .06
+		pitch += arc * .02
+	else:
+		pitch += load * (.57 if kind == RUSH else .155)
+		pitch += arc * (.53 if high else .115)
 	yaw = lerpf(yaw, bearing + side * (.044 + .144 * arc), smoothstep(0., .40, reach + .235 * load))
 	return Vector4(pitch, flex, yaw, 0.)

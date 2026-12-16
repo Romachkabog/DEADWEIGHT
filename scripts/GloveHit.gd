@@ -63,7 +63,9 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	# A brush against a passing forearm should neither end the stroke
 	# nor earn a point. Later contact must still pass the same physical test.
 	var threshold := (
-		B.MIN_HAND_CONTACT if attacker.dueling and not head_attack and not kick else B.MIN_IMPULSE
+		B.MIN_KICK_CONTACT
+		if attacker.dueling and kick
+		else (B.MIN_HAND_CONTACT if attacker.dueling and not head_attack else B.MIN_IMPULSE)
 	)
 	for part in totals:
 		if totals[part] > impulse and totals[part] >= threshold:

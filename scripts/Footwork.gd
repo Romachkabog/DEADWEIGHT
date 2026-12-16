@@ -175,7 +175,7 @@ func tick(
 		var action := Clips.pose(Clips.SPRINT, phase)
 		heel = action.x
 		twist = action.y * swing
-		pump = action.z * swing
+		pump = 0.
 	else:
 		twist = .026 * swing * sin(phase * PI)
 		pump = .063 * swing * sin(phase * PI)

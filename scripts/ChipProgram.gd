@@ -203,7 +203,7 @@ func _init(preset := 0) -> void:
 				rule(Sensor.ATTACK, Action.BLOCK, 72, true, Link.SINGLE, Sensor.ALWAYS, 40, 22),
 				rule(Sensor.NEAR, Action.BODY, 55),
 				rule(Sensor.FAR, Action.RUSH, 65, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
-				rule(Sensor.HIGH_GUARD, Action.KICK, 87, true, Link.SINGLE, Sensor.ALWAYS, 40, 40)
+				rule(Sensor.HIGH_GUARD, Action.KICK, 87, true, Link.ANY, Sensor.NEAR, 40, 40)
 			]
 		2:
 			slots = [
@@ -240,7 +240,7 @@ func _init(preset := 0) -> void:
 				rule(Sensor.FOE_TIRED, Action.HEAD, 85),
 				rule(Sensor.TIRED, Action.REST, 80),
 				rule(Sensor.NEAR, Action.LEGS, 70, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
-				rule(Sensor.NEAR, Action.KICK, 74, true, Link.SINGLE, Sensor.ALWAYS, 40, 45),
+				rule(Sensor.ALWAYS, Action.KICK, 74, true, Link.SINGLE, Sensor.ALWAYS, 40, 45),
 				rule(Sensor.LOW, Action.COVER_LOW, 95, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		_:
