@@ -245,6 +245,13 @@ func drive_legs() -> void:
 		var thigh: RigidBody3D = get_node("Thigh" + side)
 		var shin: RigidBody3D = get_node("Shin" + side)
 		var foot: RigidBody3D = get_node("Foot" + side)
+		# Large boots need more torque to transfer weight off the planted leg.
+		if relaxed > 0.:
+			for axis in ["x", "z"]:
+				leg_drives[side][0].set(
+					"angular_drive_%s/torque_limit" % axis,
+					lerpf(B.WAIST_TORQUE, total_mass * B.RETURN_HIP_TORQUE_PER_KG, relaxed)
+				)
 		var hip_roll := Basis(Vector3.RIGHT, sway[side])
 		var target := hip_roll * Basis(Vector3.BACK, targets["Thigh" + side])
 		var speed := drive_rate(StringName("Leg" + side))
@@ -478,6 +485,9 @@ func drive_rate(limb: StringName) -> float:
 	var speed := B.HOT_RATE if overheated else 1.0
 	if hp.has(limb) and hp[limb] * 2 < capacity[limb]:
 		speed *= B.WORN_RATE
+	# Both legs must follow the same walking cadence after the bell.
+	if relaxed > 0. and limb in [&"LegL", &"LegR"]:
+		return lerpf(speed, 1., relaxed)
 	return speed
 
 
@@ -589,25 +599,20 @@ func push_test(direction: int, strong: bool) -> void:
 
 
 func set_drives(enabled: bool) -> void:
-	# Keep passive resistance in the gearboxes when the posture controller cuts out.
+	# A motor targeting zero velocity still brakes the joint in Jolt.
+	# Let gravity and existing contact impulses move the linked bodies.
 	for motor in motors:
-		motor.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, enabled or kit != null)
-		if not enabled and kit:
-			motor.set_param(HingeJoint3D.PARAM_MOTOR_TARGET_VELOCITY, 0.0)
-			motor.set_param(HingeJoint3D.PARAM_MOTOR_MAX_IMPULSE, B.BRAKE_IMPULSE)
+		motor.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, enabled)
 	var joints := [waist] + shoulders.values()
 	for pair in leg_drives.values():
 		joints.append_array(pair)
 	for joint in joints:
 		for axis in ["x", "y", "z"]:
-			joint.set("angular_motor_%s/enabled" % axis, enabled or kit != null)
-			if kit:
-				joint.set(
-					"angular_drive_%s/torque_limit" % axis,
-					B.WAIST_TORQUE if enabled else B.BRAKE_TORQUE
-				)
-				if not enabled:
-					joint.set("angular_motor_%s/target_velocity" % axis, 0.0)
+			joint.set("angular_motor_%s/enabled" % axis, enabled)
+	if kit:
+		for part in bodies:
+			part.linear_damp = B.LINEAR_DAMP if enabled else B.FALL_LINEAR_DAMP
+			part.angular_damp = B.FIGHT_ANGULAR_DAMP if enabled else B.FALL_ANGULAR_DAMP
 
 
 func knock_down() -> void:
@@ -627,8 +632,14 @@ func knock_down() -> void:
 
 func change_phase(next: Phase) -> void:
 	if kit:
+		var grip := 1.
+		if next in [Phase.FALLING, Phase.DOWN]:
+			grip = B.FALL_FRICTION
+		elif next == Phase.RISING:
+			grip = .32
 		for foot in [forward_foot, rear_foot]:
-			foot.physics_material_override.friction = 0.32 if next == Phase.RISING else 1.0
+			if foot in bodies:
+				foot.physics_material_override.friction = grip
 	phase = next
 	if next == Phase.FALLING:
 		feet = Footwork.new()
@@ -652,9 +663,13 @@ func update_balance(dt: float) -> void:
 			if pelvis.basis.y.y < B.FALL_COS:
 				knock_down()
 		Phase.FALLING:
-			if (
-				pelvis.position.y < 0.7
-				or (phase_time > 1.0 and pelvis.linear_velocity.length() < 0.1)
+			if kit:
+				# A buckled knee is not a landing. Let the torso fall before
+				# starting the rest interval, including on an opponent or a rope.
+				if torso.position.y <= B.DOWN_CHEST_HEIGHT or phase_time >= B.FALL_TIMEOUT:
+					change_phase(Phase.DOWN)
+			elif (
+				pelvis.position.y < .7 or (phase_time > 1. and pelvis.linear_velocity.length() < .1)
 			):
 				change_phase(Phase.DOWN)
 		Phase.DOWN:
@@ -721,7 +736,7 @@ func stabilize() -> void:
 			not forward_foot.get_contact_count()
 			and not rear_foot.get_contact_count()
 			and not hand_planted(brace_side)
-			and not (on_back and hand_planted("L" if brace_side == "R" else "R"))
+			and not (kit and hand_planted("L" if brace_side == "R" else "R"))
 		):
 			return
 	if (
@@ -868,7 +883,15 @@ func aim(reach: float) -> void:
 			else:
 				targets["Arm" + side] = 0.72 * brace
 				targets["Fore" + side] = lerpf(guard, 1.86, brace)
-		var stance := B.BOXING_STANCE if kit and upright() else B.STANCE
+		if kit and phase == Phase.RISING and not on_back:
+			# From a prone landing push on both forearms while the knees tuck.
+			var prone := (
+				smoothstep(.2, .72, -pelvis.basis.x.y) * smoothstep(.02, .42, phase_time) * tuck
+			)
+			targets["Arm" + side] = lerpf(targets["Arm" + side], .86, prone)
+			targets["Fore" + side] = lerpf(targets["Fore" + side], 1.65, prone)
+		# Unstagger the boxing stance so the boots can pass one another.
+		var stance := B.BOXING_STANCE * (1. - relaxed) if kit and upright() else B.STANCE
 		var x := stance + advance if front else -stance
 		var height := (
 			B.HIP_HEIGHT
@@ -885,7 +908,7 @@ func aim(reach: float) -> void:
 		sway[side] = 0.0
 		if dueling and upright():
 			var sign_z := 1 if front else -1
-			x += feet.offset.x * sign_z
+			x += feet.ankle_x(sign_z, relaxed)
 			if evading:
 				height = maxf(
 					height - absf(feet.slip) * B.DODGE_DROP,
@@ -894,6 +917,7 @@ func aim(reach: float) -> void:
 			var lateral := feet.offset.y * sign_z + feet.transfer - feet.slip * B.DODGE_SHIFT
 			if feet.swing == sign_z:
 				height -= feet.lift
+			height += feet.landing(sign_z, relaxed)
 			sway[side] = -atan2(lateral, height)
 			height = Vector2(lateral, height).length()
 		var dx := (

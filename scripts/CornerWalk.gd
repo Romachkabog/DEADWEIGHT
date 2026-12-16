@@ -22,9 +22,18 @@ func tick(bots: Array, dt: float) -> bool:
 	elapsed += dt
 	for i in 2:
 		walk(bots[i], bots[1 - i], i, dt)
-	rest = rest + dt if parked[0] and parked[1] else 0.0
+	# The corner UI pauses the whole scene. Finish the last step first.
+	var settled: bool = parked[0] and parked[1]
+	for bot in bots:
+		if (
+			bot.feet.swing != 0
+			or not bot.forward_foot.get_contact_count()
+			or not bot.rear_foot.get_contact_count()
+		):
+			settled = false
+	rest = rest + dt if settled else 0.0
 	# A broken limb or a jam at the ropes must not strand the match.
-	return (rest >= 0.55 and facing[0] and facing[1]) or rest >= 1.65 or elapsed >= B.RETURN_LIMIT
+	return (rest >= .22 and facing[0] and facing[1]) or rest >= 1.65 or elapsed >= B.RETURN_LIMIT
 
 
 func walk(bot: Rig, other: Rig, i: int, dt: float) -> void:

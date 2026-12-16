@@ -21,6 +21,22 @@ var dodge_side := 0.
 var cooldown := 0.
 
 
+func ankle_x(side: int, relaxed: float) -> float:
+	# The stance leg carries the pelvis at a steady speed. The swinging
+	# ankle eases away from the floor and slows again before touchdown.
+	if swing == 0 or swing == side or relaxed <= 0.:
+		return offset.x * side
+	var support := lerpf(start.x, finish.x, phase)
+	return lerpf(offset.x, support, relaxed) * side
+
+
+func landing(side: int, relaxed: float) -> float:
+	if swing == 0 or relaxed <= 0.:
+		return 0.
+	var transfer_load := smoothstep(.72, 1., phase) * relaxed
+	return transfer_load * (.012 if swing == side else -.009)
+
+
 func evade(side: float) -> void:
 	dodge_time = B.DODGE_TIME
 	cooldown = B.DODGE_RECOVERY
@@ -47,8 +63,13 @@ func tick(
 	intent = intent.move_toward(goal, dt * (6. if braking else 4.))
 	if swing != 0 and phase >= 1.:
 		waiting += dt
-		# If blocked, retry from whichever leg still supports the rig.
-		if not (right if swing == 1 else left) and waiting < .14:
+		# Do not restart the same leg because the landing ran late.
+		# Shorten the reach until the sole can take the weight.
+		if not (right if swing == 1 else left):
+			if waiting < .14:
+				return
+			offset = offset.move_toward(Vector2.ZERO, dt * .45)
+			finish = offset
 			return
 		next = -swing
 		swing = 0
@@ -63,7 +84,7 @@ func tick(
 		if not (left or right) or lean > .37:
 			return
 		var side := 1 if goal.dot(Vector2(B.BOXING_STANCE, B.HIP_SPAN)) >= 0. else -1
-		if next != 0 and (not offset.is_zero_approx() or not moving):
+		if next != 0 and (relaxed > 0. or not offset.is_zero_approx() or not moving):
 			side = next
 		if not (left if side == 1 else right):
 			side = -side
@@ -73,7 +94,10 @@ func tick(
 		if moving:
 			var pace := clampf(minf(goal.length(), intent.length() + .45), .71, 1.05)
 			var travel := intent.normalized() * pace * swing
-			finish = Vector2(travel.x * B.STRIDE_LENGTH, maxf(0., travel.y * B.STEP_SIDE))
+			finish = Vector2(
+				travel.x * lerpf(B.STRIDE_LENGTH, B.RETURN_STRIDE, relaxed),
+				maxf(0., travel.y * B.STEP_SIDE)
+			)
 			# Set the trailing foot down in stance before changing flanks.
 			if (finish - start).length() < .07 and not start.is_zero_approx():
 				finish = Vector2.ZERO
