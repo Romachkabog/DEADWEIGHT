@@ -44,7 +44,7 @@ var panels: Array[Dictionary] = []
 var scores: Array[Label] = []
 var time_label: Label
 var start_button: Button
-var build_buttons: Array[Button] = []
+var leave_button: Button
 var focus := Vector3.ZERO
 var zoom := 1.0
 var view_angle := 0.0
@@ -121,6 +121,9 @@ func reset_ring(plans: Array = []) -> void:
 		var robot := bots[i]
 		robot.position = Vector3((i - 0.5) * B.OPENING_DISTANCE, 0, 0)
 		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {}, loadouts[i].kit)
+		if not plans.is_empty():
+			robot.faults = plans[i].faults.duplicate()
+			robot.cpu_heat = plans[i].cpu_heat
 		names[i] = robot.kit.title if not robot.kit.title.is_empty() else DEFAULT_NAMES[i]
 		var label: Label = panels[i].nameplate
 		label.text = names[i].to_upper()
@@ -140,6 +143,7 @@ func start_brains() -> void:
 	brains = []
 	for i in 2:
 		var chip: Program = loadouts[i].make_chip(installed[i])
+		bots[i].wear_rng.seed = match_seed + 7919 * judge.round_number + 101 * i
 		brains.append(
 			Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip, bots[i].kit.clock())
 		)
@@ -222,7 +226,13 @@ func _physics_process(dt: float) -> void:
 	var previous := judge.phase
 	var intro_second := ceili(judge.intro)
 	var count_second := floori(judge.elapsed)
+	var left_down: int = judge.knockdowns[0]
+	var right_down: int = judge.knockdowns[1]
 	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
+	if judge.knockdowns[0] > left_down:
+		rig.register_down()
+	if judge.knockdowns[1] > right_down:
+		rival.register_down()
 	if sounds:
 		if previous == Phase.INTRO:
 			if judge.phase == Phase.FIGHT:
@@ -232,10 +242,22 @@ func _physics_process(dt: float) -> void:
 		elif previous == Phase.COUNT and floori(judge.elapsed) > count_second:
 			var urgent := judge.elapsed >= 8.0
 			sounds.play(RingAudio.Cue.COUNT, -7 if urgent else -10, 1.25 if urgent else 1.0)
+	for bot in bots:
+		bot.live = judge.phase == Phase.FIGHT
 	if judge.phase == Phase.RETURNING:
 		start_walk()
 		return
 	if judge.phase == Phase.FINISHED:
+		if rig.overloaded or rival.overloaded:
+			judge.verdict = (
+				"Двойная перегрузка ЦПУ"
+				if rig.overloaded and rival.overloaded
+				else (
+					"Нокаут · Перегрузка ЦПУ"
+					if judge.winner >= 0
+					else "Двойной нокаут · Перегрузка ЦПУ"
+				)
+			)
 		show_decision()
 		stats_button.show()
 	for i in 2:
@@ -269,6 +291,7 @@ func resolve_impacts() -> void:
 		if not hit:
 			continue
 		var other := bots[1 - i]
+		var shock_scale := other.shock_resistance(hit.zone)
 		hit.resolve(bots[i], other)
 		show_hit(hit)
 		kick_direction = hit.drive.normalized().dot(camera.global_basis.x)
@@ -282,13 +305,14 @@ func resolve_impacts() -> void:
 		)
 		if hit.zone != &"Torso" and other.hp[hit.zone] == 0:
 			last_hit = "%s  ·  Отрыв  ·  %s" % [names[1 - i], ZONES[hit.zone]]
-		# The same impulse jolts a lighter chassis more than a heavy one.
-		var shock_scale := sqrt(other.total_mass / 114.0)
 		if (
 			other.upright()
 			and (
 				(hit.zone == &"Head" and hit.impulse >= B.HEAD_SHOCK * shock_scale)
-				or (hit.zone == &"Torso" and hit.impulse >= B.BODY_SHOCK * shock_scale)
+				or (
+					hit.zone == &"Torso"
+					and hit.impulse >= (B.KICK_SHOCK if hit.kick else B.BODY_SHOCK) * shock_scale
+				)
 			)
 		):
 			other.knock_down()
@@ -363,8 +387,6 @@ func build_controls() -> void:
 	keys.add_theme_constant_override("separation", 7)
 	layer.add_child(keys)
 	garage_button = action(keys, "[G] Гараж", open_garage, true)
-	build_buttons.append(action(keys, "[1/2] Левый", toggle_build.bind(0)))
-	build_buttons.append(action(keys, "[3] Правый", toggle_build.bind(1)))
 	editor_button = action(keys, "[C] Чипы", open_editor)
 	settings = HBoxContainer.new()
 	settings.position = Vector2(0, 552)
@@ -382,9 +404,9 @@ func build_controls() -> void:
 	stats_button = action(keys, "[I] Итоги", toggle_stats)
 	stats_button.hide()
 	start_button = action(keys, "[Пробел] Бой", start_pressed, true)
-	action(keys, "[R] Сброс", prepare)
-	action(keys, "[M] Удар", manual)
-	action(keys, "[Tab] Баланс", switch_stand)
+	leave_button = action(keys, "[R] Прервать бой", prepare)
+	for item in [garage_button, editor_button, start_button, leave_button, stats_button]:
+		item.custom_minimum_size.x = 158
 	scorecard = Card.new()
 	layer.add_child(scorecard)
 	corner = CornerUI.new()
@@ -490,7 +512,7 @@ func _input(event: InputEvent) -> void:
 				close_editor()
 			get_viewport().set_input_as_handled()
 		return
-	super(event)
+	# Test scenes are launched directly from the editor, never from a match.
 
 
 func setup_allowed() -> bool:
@@ -499,20 +521,9 @@ func setup_allowed() -> bool:
 	)
 
 
-func toggle_build(i: int) -> void:
-	if setup_allowed():
-		builds[i] = not bots[i].heavy
-		loadouts[i].kit = null
-		prepare()
-
-
 func start_pressed() -> void:
 	if setup_allowed():
 		start_bout(randi())
-
-
-func manual() -> void:
-	get_tree().change_scene_to_file("res://scenes/ContactStand.tscn")
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -539,20 +550,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			cycle_duration()
 		KEY_I:
 			toggle_stats()
-		KEY_1, KEY_2:
-			if setup_allowed():
-				loadouts[0].kit = null
-				select_build(int(event.physical_keycode == KEY_2))
-		KEY_3:
-			toggle_build(1)
 		KEY_C:
 			open_editor()
 		KEY_SPACE:
 			start_pressed()
 		KEY_R:
 			prepare()
-		KEY_M:
-			manual()
 
 
 func update_panel(i: int) -> void:
@@ -561,6 +564,11 @@ func update_panel(i: int) -> void:
 	# Clear the sides of the frame before the boxers reach their corners.
 	board.panel.modulate.a = 1.0 - smoothstep(0.0, 0.65, walk.elapsed) if walk else 1.0
 	board.setup.text = "%.1f кг   ·   ЦПУ %d МГц" % [bot.kit.total(), bot.kit.clock()]
+	if bot.cpu_heat > 0.:
+		board.setup.text = "Нагрев ЦПУ   %d%%" % floori(bot.cpu_heat)
+	board.setup.add_theme_color_override(
+		"font_color", RED if bot.cpu_heat >= 70. else Color("#b4c5d5")
+	)
 	board.chip.text = board.summary
 	if judge.phase == Phase.FIGHT:
 		var ai := brains[i]
@@ -573,17 +581,24 @@ func update_panel(i: int) -> void:
 	for part in ZONES:
 		board.meters[part].max_value = bot.capacity[part]
 		board.meters[part].value = bot.hp[part]
-		board.labels[part].text = str(bot.hp[part]) if bot.hp[part] else "×"
+		var failed := bot.faults.has(part)
+		board.labels[part].text = (
+			"ОТКАЗ" if failed else (str(bot.hp[part]) if bot.hp[part] else "×")
+		)
+		board.labels[part].add_theme_color_override("font_color", RED if failed else WHITE)
 	report_energy(bot, board.state, board.bar)
 	if not bot.upright():
-		board.state.text = "Подъём" if bot.phase == Rig.Phase.RISING else "На настиле"
+		board.state.text = (
+			"Перегрузка ЦПУ"
+			if bot.overloaded
+			else ("Подъём" if bot.phase == Rig.Phase.RISING else "На настиле")
+		)
 	elif bot.running:
 		board.state.text = "Сближение   %d%%" % bot.stamina
 	elif bot.attacking and not bot.overheated:
 		var title := Rig.Punch.title(bot.technique, bot.hand, bot.low_target)
 		board.state.text = "%s   %d%%" % [title, bot.stamina]
 	scores[i].text = str(judge.score[i])
-	build_buttons[i].disabled = not setup_allowed()
 
 
 func update_board() -> void:
@@ -596,15 +611,16 @@ func update_board() -> void:
 	stats_button.text = "[I] Скрыть" if scorecard.visible else "[I] Итоги"
 	var clock_seconds := ceili(judge.remaining)
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
-	garage_button.disabled = not setup_allowed()
-	editor_button.disabled = not setup_allowed()
-	start_button.disabled = not setup_allowed()
+	for item in [garage_button, editor_button, start_button]:
+		item.visible = setup_allowed()
+	leave_button.visible = judge.phase in [Phase.FIGHT, Phase.INTRO, Phase.COUNT, Phase.FINISHED]
+	leave_button.text = "[R] Новый бой" if judge.phase == Phase.FINISHED else "[R] Прервать бой"
 	start_button.text = ("[Пробел] Реванш" if judge.phase == Phase.FINISHED else "[Пробел] Бой")
 	callout.add_theme_color_override("font_color", WHITE)
 	result.text = ""
 	match judge.phase:
 		Phase.READY:
-			callout.text = "Гараж [G]    ·    Чипы [C]    ·    Бой [Пробел]"
+			callout.text = "Подготовка к бою"
 			result.text = "%d × %d с" % [judge.round_limit, judge.round_seconds]
 			if judge.round_limit > 1:
 				result.text += "  ·  Перерыв %d с" % B.CORNER_SECONDS
@@ -612,9 +628,7 @@ func update_board() -> void:
 			callout.text = "До гонга   %d" % ceili(judge.intro)
 		Phase.FIGHT:
 			callout.text = last_hit if last_time > 0 else "Бой"
-			if last_time > 0:
-				result.text = "Импульс   %.1f Н·с" % impulse
-			elif landed[0] + landed[1] > 0:
+			if landed[0] + landed[1] > 0:
 				result.text = "Попадания   %d  /  %d" % landed
 		Phase.RETURNING:
 			callout.text = "Гонг  ·  Раунд %d завершён" % judge.round_number
@@ -626,6 +640,8 @@ func update_board() -> void:
 				"Нокдаун  ·  %s  ·  %d / 10" % [down_name, mini(10, floori(judge.elapsed))]
 			)
 			result.text = last_hit if last_time > 0 else "Время раунда остановлено"
+			if rig.overloaded or rival.overloaded:
+				result.text = "Перегрузка ЦПУ"
 			if judge.counted[0] and judge.counted[1] and not judge.double_down:
 				callout.text = (
 					"%s   %d / 10      %s   %d / 10"

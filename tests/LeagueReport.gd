@@ -7,6 +7,10 @@ const ORDER := [2, 0, 1, 3, 4, 5]
 var stage
 var seconds := 12
 var totals := []
+var kicks := 0
+var body_kicks := 0
+var downs := 0
+var faults := 0
 
 
 func _initialize() -> void:
@@ -19,11 +23,29 @@ func bout(a: int, b: int, seed_value: int) -> void:
 	stage.loadouts[1].choice = b
 	stage.start_bout(seed_value)
 	var ticks := 0
+	var kicking := [false, false]
+	var torso_hp := [stage.rig.hp.Torso, stage.rival.hp.Torso]
+	var failures := [0, 0]
 	var hz := Engine.physics_ticks_per_second
 	for frame in (seconds + 45) * hz:
 		await physics_frame
 		if stage.judge.phase == stage.Phase.FINISHED:
 			break
+		# Inspect the actual target before skipping count frames. The last-hit
+		# banner belongs to both fighters, so it can miss a simultaneous blow.
+		for i in 2:
+			var bot = stage.bots[i]
+			var other = stage.bots[1 - i]
+			if bot.kicking and not kicking[i]:
+				kicks += 1
+			if bot.kicking and bot.connected and other.hp.Torso < torso_hp[1 - i]:
+				body_kicks += 1
+				downs += int(not other.upright())
+			faults += maxi(0, bot.faults.size() - failures[i])
+			failures[i] = bot.faults.size()
+			kicking[i] = bot.kicking
+		for i in 2:
+			torso_hp[i] = stage.bots[i].hp.Torso
 		if stage.judge.phase != stage.Phase.FIGHT:
 			continue
 		ticks += 1
@@ -83,4 +105,5 @@ func run() -> void:
 				]
 			)
 		)
+	print("Kicks ", kicks, " / torso ", body_kicks, " / downs ", downs, " / drive faults ", faults)
 	quit()

@@ -2,7 +2,7 @@ extends RefCounted
 
 const B = preload("res://scripts/BalanceConfig.gd")
 
-enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB, RUSH, RETREAT, HEADBUTT, RAM }
+enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB, RUSH, RETREAT, HEADBUTT, RAM, KICK }
 
 
 static func uses_head(kind: int) -> bool:
@@ -29,6 +29,8 @@ static func title(kind: int, side: String, low: bool) -> String:
 			return "Удар головой"
 		RAM:
 			return "Таран"
+		KICK:
+			return "Удар ногой"
 	return "Джеб" if side == "R" else "Кросс"
 
 
@@ -50,6 +52,8 @@ static func draw(kind: int, lead: bool) -> float:
 			return .118
 		RAM:
 			return .072
+		KICK:
+			return B.KICK_DRAW
 	return B.JAB_DRAW if lead else B.CROSS_DRAW
 
 
@@ -70,7 +74,7 @@ static func duration_scale(kind: int, lead: bool) -> float:
 static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 	var drive := smoothstep(0., .75, reach)
 	match kind:
-		HEADBUTT, RAM:
+		HEADBUTT, RAM, KICK:
 			return 0.
 		RETREAT:
 			return .48 * drive - .04 * load
@@ -141,7 +145,7 @@ static func pose(
 		return punch
 	var flex := lerpf(2.42, .105, smoothstep(.04, 1., reach))
 	var pitch := lerpf(rest, lift - .055, reach)
-	pitch -= load * (.34 if kind == RUSH else (.14 if lead else .29))
+	pitch += load * (.18 if kind == RUSH else .06)
 	pitch += arc * (.53 if high else (-.075 if not low else .02))
 	yaw = lerpf(yaw, bearing + side * (.044 + .144 * arc), smoothstep(0., .40, reach + .235 * load))
 	return Vector4(pitch, flex, yaw, 0.)

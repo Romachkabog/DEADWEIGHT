@@ -190,6 +190,11 @@ func run() -> void:
 		ui.program.slots[0].action == Action.HEAD and ui.program.slots[0].sensor == Sensor.NEAR,
 		"Module options not applied"
 	)
+	ui.rows[0].action.item_selected.emit(Action.KICK)
+	ui.rows[0].sensor.item_selected.emit(Sensor.INSIDE)
+	check(ui.hint.text.contains("Вплотную"), "Missing kick distance warning")
+	ui.rows[0].sensor.item_selected.emit(Sensor.NEAR)
+	check(ui.program.slots[0].action == Action.KICK, "Lost kick before save")
 	click(ui.tabs[1])
 	await process_frame
 	click(ui.presets[1])

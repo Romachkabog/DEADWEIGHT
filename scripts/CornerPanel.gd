@@ -33,9 +33,13 @@ func _ready() -> void:
 	timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in 2:
 		build_board(i)
-	label("Один чип на робота. Ремонт возвращает 1 HP за очко.", Rect2(56, 590, 650, 30), 15)
 	label(
-		"Запас не переносится. По таймеру изменения применятся автоматически.",
+		"1 очко = 1 HP. При отказе нажмите «Запуск» за %d очка." % B.RESTART_COST,
+		Rect2(56, 590, 650, 30),
+		15
+	)
+	label(
+		"Отказы и нагрев ЦПУ сохраняются. Ремонт головы замедляет перегрузку.",
 		Rect2(56, 617, 690, 28),
 		14,
 		MUTED
@@ -77,13 +81,19 @@ func build_board(i: int) -> void:
 		bar.add_theme_stylebox_override("background", box(Color("#354957")))
 		bar.add_theme_stylebox_override("fill", box(tint))
 		place(bar, Rect2(x + 133, y + 12, 106, 9))
+		var restart := button("", Rect2(x + 125, y, 116, 32), restart_drive.bind(i, zone))
+		restart.focus_mode = Control.FOCUS_NONE
+		restart.add_theme_font_size_override("font_size", 14)
+		restart.tooltip_text = "Перезапустить привод без изменения HP. Повторное нажатие вернёт очки."
 		var hp := label("", Rect2(x + 249, y, 92, 32), 14)
 		var minus := button("−", Rect2(x + 342, y, 34, 32), adjust.bind(i, zone, -1))
 		var plus := button("+", Rect2(x + 383, y, 35, 32), adjust.bind(i, zone, 1))
 		var five := button("+5", Rect2(x + 425, y, 45, 32), adjust.bind(i, zone, 5))
 		for btn in [minus, plus, five]:
 			btn.focus_mode = Control.FOCUS_NONE
-		rows[zone] = {"hp": hp, "bar": bar, "minus": minus, "plus": plus, "five": five}
+		rows[zone] = {
+			"restart": restart, "hp": hp, "bar": bar, "minus": minus, "plus": plus, "five": five
+		}
 		y += 44
 	boards.append(
 		{
@@ -141,6 +151,11 @@ func select_chip(index: int, i: int) -> void:
 		boards[i].detail.text = Program.DESCRIPTIONS[pick]
 
 
+func restart_drive(i: int, zone: StringName) -> void:
+	plans[i].toggle_restart(zone)
+	refresh(i)
+
+
 func adjust(i: int, zone: StringName, delta: int) -> void:
 	plans[i].repair(zone, delta)
 	refresh(i)
@@ -149,11 +164,25 @@ func adjust(i: int, zone: StringName, delta: int) -> void:
 func refresh(i: int) -> void:
 	var board := boards[i]
 	var plan := plans[i]
-	board.budget.text = "Очки ремонта    %d / %d" % [plan.remaining, B.REPAIR_POINTS]
+	board.budget.text = (
+		"Ремонт    %d / %d          Нагрев ЦПУ    %d%%"
+		% [plan.remaining, B.REPAIR_POINTS, floori(plan.cpu_heat)]
+	)
 	for zone in ZONES:
 		var row: Dictionary = board.rows[zone]
 		var hp: int = plan.health[zone]
 		var limit: int = plan.capacity[zone]
+		row.restart.visible = plan.initial_faults.has(zone)
+		row.bar.visible = not row.restart.visible
+		if row.restart.visible:
+			var broken := plan.faults.has(zone)
+			row.restart.text = "Запуск  −%d" % B.RESTART_COST if broken else "✓ Отменить"
+			row.restart.disabled = broken and plan.remaining < B.RESTART_COST
+			paint(
+				row.restart,
+				Color("#4c2532") if broken else Color("#16443d"),
+				RED if broken else MINT
+			)
 		row.bar.max_value = limit
 		row.bar.value = hp
 		row.hp.text = "%d / %d" % [hp, limit] if hp > 0 else "Отрыв"

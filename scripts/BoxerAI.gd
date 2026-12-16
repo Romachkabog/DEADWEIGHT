@@ -129,8 +129,11 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 	var closing := (bot.pelvis.linear_velocity - other.pelvis.linear_velocity).dot(
 		bot.pelvis.global_basis.x
 	)
-	var trigger := (.705 if head else 1.035) + clampf(closing, 0., 1.25) * .10
-	var unsafe := bot.yielding or bot.stagger > 0. or other.airborne > .085
+	var reach := 1.035
+	if head:
+		reach = .68 if entry == Action.RAM else .705
+	var trigger := reach + clampf(closing, 0., 1.25) * .10
+	var unsafe := not bot.mobile() or bot.yielding or bot.stagger > 0. or other.airborne > .085
 	if head and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO:
 		unsafe = true
 	if entry_time > B.RUN_LIMIT or error > .42 or unsafe:
@@ -141,6 +144,7 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 		return
 	bot.sidestep = 0.
 	bot.stride = 1.48
+	bot.head_entry = head and distance < .92
 	if distance > trigger:
 		return
 	var action := entry
@@ -223,7 +227,12 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				bot.stride = .84
 			elif bot.technique == Punch.STEP_JAB and distance > .96 and error < .22:
 				bot.stride = .85
-		elif exiting and bot.strike_time - bot.release_time > .14 and not bot.low_target:
+		elif (
+			exiting
+			and not bot.kicking
+			and bot.strike_time - bot.release_time > .14
+			and not bot.low_target
+		):
 			circle(bot, other, distance, dt)
 		return
 	# Replant and face the opponent before chasing past their shoulder.
@@ -232,7 +241,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		bot.sidestep = 0.
 		bot.guarding = false
 		return
-	var lead := next_hand if bot.hp["Arm" + next_hand] > 0 else ("L" if next_hand == "R" else "R")
+	var lead := next_hand if bot.working("Arm" + next_hand) else ("L" if next_hand == "R" else "R")
 	if bot.stamina < bot.attack_cost(lead):
 		resting = true
 	if bot.stamina >= B.RESUME_STAMINA:
@@ -358,6 +367,8 @@ func advance(bot: Rig, distance: float) -> void:
 # shot compact at close range and use the lead foot to bridge a long entry.
 func choose_technique(target: int, side: String, distance: float, high: bool, low: bool) -> int:
 	match target:
+		Action.KICK:
+			return Punch.KICK
 		Action.RUSH:
 			return Punch.RUSH
 		Action.RETREAT:
@@ -400,6 +411,7 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 		entry = target
 		entry_time = 0.
 		bot.running = true
+		bot.head_entry = target == Action.HEADBUTT
 		bot.guarding = false
 		bot.sidestep = 0.
 		bot.stride = 1.48
@@ -415,18 +427,20 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 		target == Action.RETREAT
 		or (target == Action.COUNTER and (last_aim_high or bot.stamina < 55.))
 	):
-		side = "R" if bot.hp.ArmR > 0 else "L"
+		side = "R" if bot.working(&"ArmR") else "L"
 	if target == Action.RUSH and bot.attack_cost(side) > bot.stamina - B.OVERHEAT:
 		side = "R" if side == "L" else "L"
 	if target in [Action.JAB, Action.CROSS]:
 		side = "R" if target == Action.JAB else "L"
-		if bot.hp["Arm" + side] <= 0 or bot.stamina < bot.attack_cost(side):
+		if not bot.working("Arm" + side) or bot.stamina < bot.attack_cost(side):
 			return
-	if bot.hp["Arm" + side] == 0:
+	if not bot.working("Arm" + side):
 		side = "R" if side == "L" else "L"
-	if bot.hp["Arm" + side] == 0:
+	if not bot.working("Arm" + side) and target not in [Action.KICK, Action.RAM, Action.HEADBUTT]:
 		return
 	# Favour a vulnerable target. A high guard leaves the legs exposed.
+	if target == Action.KICK:
+		side = "R"
 	var low := target == Action.LEGS
 	var high := (
 		target
@@ -485,6 +499,10 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 		bot.stride = 1.
 	defended = false
 	bot.begin_attack(high, low, side, mark, kind)
+	if not bot.attacking:
+		bot.stride = 0.
+		wait_time = .24
+		return
 	previous_technique = kind
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1
@@ -494,7 +512,7 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 		or bot.stamina < bot.attack_cost(next_hand)
 		or low
 		or Punch.uses_head(kind)
-		or kind == Punch.RETREAT
+		or kind in [Punch.RETREAT, Punch.KICK]
 	)
 	if not exiting:
 		exiting = rng.randf() < (.14 if combinations == 1 else .66)

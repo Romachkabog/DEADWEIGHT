@@ -36,6 +36,7 @@ var hand := "R"
 var connected := false
 var stride := 0.0
 var running := false
+var head_entry := false
 var feet := Footwork.new()
 var tracking_error := 0.0
 var evading: bool:
@@ -65,6 +66,15 @@ const LINKS := {
 }
 var zones := {}
 var disabled := false
+var faults := {}
+var cpu_heat := 0.
+var overloaded: bool:
+	get:
+		return cpu_heat >= 100.
+var live := false
+var wear_rng := RandomNumberGenerator.new()
+var held_guard := false
+var failure_time := -1.
 var phase := Phase.STANDING
 var phase_time := 0.0
 var stable_time := 0.0
@@ -91,6 +101,9 @@ var line := {}
 var punch_point := Vector3.ZERO
 var punch_node: RigidBody3D
 var technique := Punch.STRAIGHT
+var kicking: bool:
+	get:
+		return attacking and technique == Punch.KICK
 var arm_roll := 0.
 var airborne := 0.0
 var yielding := false
@@ -229,12 +242,22 @@ func drive_waist(reach: float) -> void:
 	)
 	for side in shoulders:
 		var arm: RigidBody3D = get_node("Arm" + side)
+		if faults.has(arm.name):
+			for axis in ["x", "y", "z"]:
+				shoulders[side].set("angular_motor_%s/enabled" % axis, false)
+			continue
 		var across := (1 if side == "R" else -1) * 0.59 if guarding else 0.0
 		var goal := Basis.from_euler(Vector3(0, across, targets["Arm" + side] - targets["Torso"]))
 		if kit and upright():
 			# Express the desired shoulder plane in the turning pelvis frame.
 			var swing := Basis(Vector3.UP, line[side]) * Basis(Vector3.BACK, targets["Arm" + side])
-			if attacking and side == hand and not yielding:
+			if (
+				attacking
+				and side == hand
+				and not yielding
+				and not kicking
+				and not Punch.uses_head(technique)
+			):
 				swing *= Basis(Vector3.UP, arm_roll)
 			goal = torso.basis.inverse() * pelvis.basis * swing
 		servo(
@@ -265,6 +288,8 @@ func drive_legs() -> void:
 					lerpf(B.WAIST_TORQUE, total_mass * B.RETURN_HIP_TORQUE_PER_KG, relaxed)
 				)
 		var hip_roll := Basis(Vector3.RIGHT, sway[side])
+		if kicking and side == hand:
+			hip_roll = Basis(Vector3.UP, .10) * hip_roll
 		var target := hip_roll * Basis(Vector3.BACK, targets["Thigh" + side])
 		var speed := drive_rate(StringName("Leg" + side))
 		var gain := (B.RISE_GAIN if phase == Phase.RISING else B.LEG_GAIN) * speed
@@ -273,6 +298,15 @@ func drive_legs() -> void:
 		if upright():
 			# Keep the sole parallel to the canvas through a hip roll or push at the ropes.
 			ankle = shin.basis.inverse() * Basis(Vector3.UP, shin.rotation.y)
+			if kicking and side == hand:
+				ankle *= Basis(
+					Vector3.BACK,
+					(
+						smoothstep(.1, .32, strike_time)
+						* (1. - smoothstep(.48, .77, strike_time))
+						* .96
+					)
+				)
 		servo(leg_drives[side][1], shin.basis.inverse() * foot.basis, ankle, gain)
 
 
@@ -371,7 +405,7 @@ func build_side(side: String, sign_z: float) -> void:
 	foot.physics_material_override.friction = 1.0
 	foot.continuous_cd = dueling
 	foot.contact_monitor = true
-	foot.max_contacts_reported = 4
+	foot.max_contacts_reported = 16 if kit else 4
 	if kit:
 		leg_drives[side] = [
 			ball_drive(pelvis, thigh, hip, Vector3(.28, .025, 1.52)),
@@ -439,6 +473,11 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 		if carried_hp.has(zone):
 			hp[zone] = clampi(carried_hp[zone], 0, capacity[zone])
 	disabled = false
+	faults = {}
+	cpu_heat = 0.
+	live = false
+	held_guard = false
+	failure_time = -1.
 	stagger = 0.0
 	recoil_side = 0.
 	shock = 0.0
@@ -537,10 +576,57 @@ func yield_arms(value: bool) -> void:
 			joint.set("angular_drive_%s/torque_limit" % axis, 54.0 if value else B.WAIST_TORQUE)
 
 
+func working(zone: StringName) -> bool:
+	return hp.get(zone, 0) > 0 and not faults.has(zone)
+
+
+func mobile() -> bool:
+	return working(&"LegR") and working(&"LegL")
+
+
+func wear(zone: StringName) -> float:
+	return 1. - float(hp[zone]) / capacity[zone]
+
+
+func failure_risk(zone: StringName) -> float:
+	var worn := wear(zone)
+	if zone in [&"ArmL", &"ArmR"]:
+		return B.ARM_FAILURE + B.ARM_WEAR_RISK * worn * worn
+	return B.LEG_FAILURE + B.LEG_WEAR_RISK * worn * worn
+
+
+func shock_resistance(zone: StringName) -> float:
+	var legs := maxf(wear(&"LegL"), wear(&"LegR"))
+	if not mobile():
+		legs = 1.
+	return sqrt(total_mass / 114.) * (1. - B.WORN_SHOCK * wear(zone) - B.SUPPORT_SHOCK * legs)
+
+
+func use_drive(zone: StringName, windup_time := 0.) -> bool:
+	if not working(zone):
+		return false
+	if not live or not upright():
+		return true
+	# One independent roll per action. Conditional on failure, the same
+	# sample also distributes the interruption over the wind-up.
+	var sample := wear_rng.randf()
+	var risk := failure_risk(zone)
+	if sample >= risk:
+		return true
+	if windup_time > 0.:
+		failure_time = windup_time * lerpf(.18, .94, sample / risk)
+		return true
+	faults[zone] = true
+	if not can_guard():
+		guarding = false
+	return false
+
+
 # The hips move over a planted foot. No collision mask or hit rules change.
 func can_evade() -> bool:
 	return (
-		feet.cooldown <= 0
+		mobile()
+		and feet.cooldown <= 0
 		and stamina >= B.DODGE_COST
 		and upright()
 		and not attacking
@@ -560,8 +646,20 @@ func evade(side: float) -> void:
 	regen_delay = B.DEFENSE_REGEN_DELAY
 
 
+func can_kick() -> bool:
+	return (
+		mobile()
+		and upright()
+		and not yielding
+		and not evading
+		and rear_foot.get_contact_count() > 0
+		and rear_foot.global_position.y < .10
+		and (feet.swing != -1 or feet.phase >= .85)
+	)
+
+
 func can_guard() -> bool:
-	return upright() and not yielding and not overheated and (hp[&"ArmL"] > 0 or hp[&"ArmR"] > 0)
+	return upright() and not yielding and not overheated and (working(&"ArmL") or working(&"ArmR"))
 
 
 func hit_zone(part: RigidBody3D) -> StringName:
@@ -576,9 +674,15 @@ func apply_damage(zone: StringName, amount: float) -> int:
 	var damage := mini(hp[zone], maxi(1, roundi(amount)))
 	hp[zone] -= damage
 	if hp[zone] == 0:
+		faults.erase(zone)
 		if LINKS.has(zone):
 			detach(zone)
-		if zone == StringName("Arm" + hand) and attacking:
+		if (
+			zone == StringName("Arm" + hand)
+			and attacking
+			and not kicking
+			and not Punch.uses_head(technique)
+		):
 			attacking = false
 			windup = 0.0
 			low_target = false
@@ -643,7 +747,24 @@ func set_drives(enabled: bool) -> void:
 			part.angular_damp = B.FIGHT_ANGULAR_DAMP if enabled else B.FALL_ANGULAR_DAMP
 
 
+func end_kick() -> void:
+	if leg_drives.has(hand):
+		leg_drives[hand][0].set("angular_limit_y/upper_angle", .025)
+		leg_drives[hand][0].set("angular_limit_y/lower_angle", -.025)
+		leg_drives[hand][0].set("angular_limit_z/upper_angle", 1.52)
+		leg_drives[hand][0].set("angular_limit_z/lower_angle", -1.52)
+
+
+func register_down() -> void:
+	# The referee records each fall once, including a late second fall.
+	cpu_heat = minf(100., cpu_heat + B.CPU_PER_DOWN + wear(&"Head") * B.CPU_HEAD_WEAR)
+	if overloaded:
+		disabled = true
+
+
 func knock_down() -> void:
+	if kicking:
+		end_kick()
 	recovery_time = 0
 	stable_time = 0
 	stride = 0
@@ -712,7 +833,7 @@ func update_balance(dt: float) -> void:
 			if not disabled and phase_time >= recovery_delay:
 				on_back = dueling and pelvis.basis.x.y > 0.6
 				brace_side = "R" if pelvis.basis.y.z > 0 else "L"
-				if hp["Arm" + brace_side] == 0:
+				if not working("Arm" + brace_side):
 					brace_side = "L" if brace_side == "R" else "R"
 				standing_up = 0
 				change_phase(Phase.RISING)
@@ -740,7 +861,7 @@ func update_balance(dt: float) -> void:
 
 
 func hand_planted(side: String) -> bool:
-	return hp["Arm" + side] > 0 and get_node("Fore" + side).get_contact_count() > 0
+	return working("Arm" + side) and get_node("Fore" + side).get_contact_count() > 0
 
 
 func stabilize() -> void:
@@ -823,12 +944,13 @@ func box_arm(side: String, reach: float) -> void:
 		upper = (1.34 if lead else 1.26) if high_guard else (0.09 if lead else -.045)
 		lower = 3.268 if high_guard else 1.95
 		yaw = sign_z * (.65 if high_guard else .585)
-	elif running or (attacking and Punch.uses_head(technique)):
-		# Both elbows fold back clear of the visor. No glove hit window here.
-		var fold := 1. if running or release_time < 0. else reach
-		upper = lerpf(upper, -.62, fold)
-		lower = lerpf(lower, 1.68, fold)
-		yaw = lerpf(yaw, -.52 * sign_z, fold)
+	elif running or (attacking and (Punch.uses_head(technique) or technique == Punch.KICK)):
+		# Keep the elbows flexed on entry. Frame the visor from the sides so
+		# the helmet can come through without either glove dropping to the hip.
+		var clear := head_entry if running else not kicking
+		upper = 1.05 if clear else 1.12
+		lower = 3.54 if clear else 3.19
+		yaw = (-1.28 if clear else .59) * sign_z
 	elif attacking and side == hand:
 		var origin := torso.position + torso.basis * Vector3(0, .18, sign_z * kit.shoulder_span())
 		var offset := pelvis.basis.inverse() * (punch_point - origin)
@@ -899,6 +1021,8 @@ func aim(reach: float) -> void:
 		elif attacking and Punch.uses_head(technique):
 			targets["Torso"] = -.08 + .15 * windup - .51 * reach
 			targets["Head"] = .24 * windup - .88 * reach
+		elif kicking:
+			targets["Torso"] = -.08 + .18 * windup + .29 * reach
 		elif attacking and technique == Punch.RUSH:
 			targets["Torso"] -= .09 * reach
 		elif attacking and technique == Punch.RETREAT:
@@ -931,7 +1055,12 @@ func aim(reach: float) -> void:
 			if guarding:
 				targets["Arm" + side] = 1.12
 				targets["Fore" + side] = 2.94
-		if yielding and upright():
+		if faults.has("Arm" + side) and upright():
+			# The unpowered arm hangs on its hinge. It stays attached and collidable.
+			targets["Arm" + side] = -.12
+			targets["Fore" + side] = .25
+			line[side] = 0.
+		elif yielding and upright():
 			# Yield the elbow and shoulder when the glove carries chassis weight.
 			targets["Arm" + side] = -0.48
 			targets["Fore" + side] = 1.28
@@ -1014,6 +1143,22 @@ func aim(reach: float) -> void:
 		targets["Thigh" + side] = atan2(dx, height) + bend
 		targets["Shin" + side] = atan2(dx, height) - bend
 		targets["Foot" + side] = 0.0
+		if faults.has("Leg" + side) and upright():
+			# Emergency knee brace: weight bearing only, no active swing.
+			targets["Thigh" + side] = .36
+			targets["Shin" + side] = -.36
+			sway[side] = 0.
+		if kicking and upright():
+			# Load the support leg, chamber the knee, extend, then re-fold before touchdown.
+			var raised := smoothstep(.02, B.KICK_DRAW, strike_time)
+			if release_time >= 0.:
+				raised *= 1. - smoothstep(.17, B.KICK_RETURN, strike_time - release_time)
+			if side == hand:
+				targets["Thigh" + side] = lerpf(targets["Thigh" + side], 2.48 - .47 * reach, raised)
+				targets["Shin" + side] = lerpf(targets["Shin" + side], .54 + 1.35 * reach, raised)
+				sway[side] = 0.
+			else:
+				sway[side] = (.109 if front else -.109) * raised
 
 
 # Project only sole corners close to the floor, excluding the moving foot.
@@ -1074,8 +1219,20 @@ func attack_cost(side: String) -> float:
 func begin_attack(
 	high: bool, low: bool, side := "R", mark: RigidBody3D = null, kind := Punch.STRAIGHT
 ) -> void:
+	failure_time = -1.
+	var draw := Punch.draw(kind, side == "R")
+	if kind == Punch.KICK:
+		if not can_kick() or not use_drive("Leg" + side, draw):
+			return
+	elif not Punch.uses_head(kind) and not use_drive("Arm" + side, draw):
+		return
 	punch_node = mark
 	technique = Punch.STRAIGHT if low else kind
+	if technique == Punch.KICK:
+		leg_drives[side][0].set("angular_limit_y/upper_angle", .22)
+		leg_drives[side][0].set("angular_limit_y/lower_angle", -.22)
+		leg_drives[side][0].set("angular_limit_z/upper_angle", 2.08)
+		leg_drives[side][0].set("angular_limit_z/lower_angle", -2.08)
 	if kit:
 		punch_point = (
 			pelvis.position
@@ -1091,8 +1248,15 @@ func begin_attack(
 	high_target = high
 	low_target = low
 	attacking = true
-	spend(B.HEAD_COST if Punch.uses_head(technique) else attack_cost(side))
+	spend(
+		(
+			B.KICK_COST
+			if kicking
+			else (B.HEAD_COST if Punch.uses_head(technique) else attack_cost(side))
+		)
+	)
 	strike_time = 0
+	extension = 0.
 	release_time = -1
 	clock = 0
 
@@ -1121,7 +1285,20 @@ func attack_motion(dt: float) -> float:
 	if not attacking:
 		return 0.0
 	var head_attack := Punch.uses_head(technique)
-	strike_time += dt * drive_rate(&"Head" if head_attack else StringName("Arm" + hand))
+	strike_time += (
+		dt
+		* drive_rate(&"Head" if head_attack else StringName(("Leg" if kicking else "Arm") + hand))
+	)
+	if live and failure_time >= 0. and strike_time >= failure_time and release_time < 0:
+		faults[StringName(("Leg" if kicking else "Arm") + hand)] = true
+		if kicking:
+			end_kick()
+		attacking = false
+		windup = 0.
+		low_target = false
+		stride = 0.
+		remember(Outcome.MISSED)
+		return 0.
 	var draw_time := Punch.draw(technique, hand == "R") if kit else B.DRAW
 	# A head shot commits at the end of the wind-up. The neck can move
 	# faster than a fully extending arm can correct its aim.
@@ -1136,7 +1313,9 @@ func attack_motion(dt: float) -> float:
 		duration = kit.duration(int(hand == "R"))
 		if not low_target:
 			duration *= Punch.duration_scale(technique, hand == "R")
-	if head_attack:
+	if kicking:
+		duration = B.KICK_EXTEND
+	elif head_attack:
 		duration = .21 if technique == Punch.HEADBUTT else .164
 	windup = smoothstep(0, draw_time, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
 	extension = smoothstep(0, duration, t)
@@ -1147,7 +1326,9 @@ func attack_motion(dt: float) -> float:
 		var back := (B.JAB_RETURN if hand == "R" else B.CROSS_RETURN) if kit else B.RETURN
 		if kit and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT]:
 			back = .34
-		if head_attack:
+		if kicking:
+			back = B.KICK_RETURN
+		elif head_attack:
 			back = .46
 		extension = (
 			release_reach * (1 - smoothstep(.15 if head_attack else B.CONTACT_HOLD, back, pull))
@@ -1156,6 +1337,8 @@ func attack_motion(dt: float) -> float:
 			pull > back + (0.10 if kit else B.RESET_DELAY)
 			and (not low_target or strike_time > 1.15)
 		):
+			if kicking:
+				end_kick()
 			attacking = false
 			if not connected:
 				remember(Outcome.MISSED)
@@ -1169,6 +1352,10 @@ func remember(result: Outcome) -> void:
 
 func _physics_process(dt: float) -> void:
 	counter_window = maxf(0., counter_window - dt) if upright() else 0.
+	if live and guarding and not held_guard:
+		use_drive(&"ArmL")
+		use_drive(&"ArmR")
+	held_guard = guarding
 	if outcome != Outcome.NONE:
 		memory_time -= dt
 		if memory_time <= 0. or not upright():
@@ -1229,17 +1416,20 @@ func _physics_process(dt: float) -> void:
 		var turn := maxf(tracking_error, absf(angle_difference(pelvis.rotation.y, heading)))
 		if attacking:
 			turn = 0.
+		var old_swing := feet.swing
 		feet.tick(
 			dt,
 			Vector2(stride, sidestep),
 			turn,
 			pelvis.basis.y.angle_to(Vector3.UP),
-			step_rate * (B.RUN_SPEED if running else 1.),
+			step_rate * (B.RUN_SPEED if running else (1. if mobile() else .62)),
 			relaxed,
 			forward_foot.get_contact_count() > 0,
 			rear_foot.get_contact_count() > 0,
 			running
 		)
+		if live and not kicking and feet.swing != 0 and feet.swing != old_swing:
+			use_drive(&"LegR" if feet.swing == 1 else &"LegL")
 	aim(reach)
 	drive_waist(reach)
 	drive_legs()
@@ -1250,6 +1440,9 @@ func _physics_process(dt: float) -> void:
 	for motor in motors:
 		var a: RigidBody3D = motor.get_node(motor.node_a)
 		var b: RigidBody3D = motor.get_node(motor.node_b)
+		if faults.has(zones[b.name]) and zones[b.name] in [&"ArmL", &"ArmR"]:
+			motor.set_flag(HingeJoint3D.FLAG_ENABLE_MOTOR, false)
+			continue
 		var error: float = (
 			targets[String(b.name)]
 			- targets[String(a.name)]

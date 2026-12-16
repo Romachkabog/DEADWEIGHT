@@ -10,6 +10,7 @@ var drive := Vector3.ZERO
 var receiver: RigidBody3D
 var source: RigidBody3D
 var head_attack := false
+var kick := false
 var resolved := false
 var damage := 0
 var recoil_damage := 0
@@ -23,7 +24,10 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	if zone != &"" or not attacker.can_hit():
 		return false
 	head_attack = Rig.Punch.uses_head(attacker.technique)
-	var striker: RigidBody3D = attacker.get_node("Head" if head_attack else "Fore" + attacker.hand)
+	kick = attacker.kicking
+	var striker: RigidBody3D = attacker.get_node(
+		"Head" if head_attack else ("Foot" if kick else "Fore") + attacker.hand
+	)
 	var state := PhysicsServer3D.body_get_direct_state(striker.get_rid())
 	var totals := {}
 	var contacts := {}
@@ -35,7 +39,7 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		var part := defender.hit_zone(body)
 		if part == &"":
 			continue
-		if not head_attack:
+		if not head_attack and not kick:
 			var owner_id := striker.shape_find_owner(state.get_contact_local_shape(i))
 			if striker.shape_owner_get_owner(owner_id).name != &"Glove":
 				continue
@@ -67,13 +71,21 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	receiver = state.get_contact_collider_object(index)
 	source = striker
 	contact_impulse = impulse
-	striking_zone = &"Head" if head_attack else StringName("Arm" + attacker.hand)
-	blocked = defender.guarding and zone in [&"ArmL", &"ArmR"]
+	striking_zone = (
+		&"Head" if head_attack else StringName(("Leg" if kick else "Arm") + attacker.hand)
+	)
+	blocked = (
+		(defender.guarding or defender.running or defender.kicking)
+		and zone in [&"ArmL", &"ArmR"]
+		and defender.working(zone)
+	)
 	if attacker.dueling and attacker.kit and not attacker.yielding:
 		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
 		if attacker.technique in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT]:
 			factor = B.ARC_DRIVE
-		if head_attack:
+		if kick:
+			factor = B.KICK_DRIVE
+		elif head_attack:
 			factor = B.RAM_DRIVE if attacker.technique == Rig.Punch.RAM else B.HEAD_DRIVE
 		elif attacker.technique == Rig.Punch.RETREAT:
 			factor = .86

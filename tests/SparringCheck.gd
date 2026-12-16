@@ -106,9 +106,15 @@ func run() -> void:
 	root.add_child(stage)
 	current_scene = stage
 	check(stage.name == "Sparring" and stage.judge.phase == Ref.Phase.READY, "Missing match setup")
-	press(KEY_2)
-	press(KEY_3)
-	check(stage.rig.heavy and stage.rival.heavy, "Build selection failed")
+	for key in [KEY_1, KEY_2, KEY_3, KEY_TAB, KEY_M]:
+		press(key)
+		await process_frame
+		check(
+			current_scene == stage and not stage.rig.heavy and not stage.rival.heavy,
+			"Legacy shortcuts still active"
+		)
+	stage.builds = [true, true]
+	stage.prepare()
 	press(KEY_SPACE)
 	press(KEY_1)
 	check(stage.judge.phase == Ref.Phase.INTRO and stage.rig.heavy, "Intro or loadout lock failed")
@@ -208,10 +214,9 @@ func run() -> void:
 			"Rematch did not reset"
 		)
 	check(attacks.min() > 0 and blocks.min() > 0, "Both sides must attack and defend")
-	press(KEY_M)
-	await scene_changed
-	check(current_scene.name == "ContactStand", "Manual stand inaccessible")
-	press(KEY_M)
-	await scene_changed
-	check(current_scene.name == "Sparring", "Could not return to sparring")
+	for item in stage.keys.get_children():
+		check(
+			not item.text.contains("[Tab]") and not item.text.contains("[M]"),
+			"Found a test stand button"
+		)
 	quit(1 if failed else 0)

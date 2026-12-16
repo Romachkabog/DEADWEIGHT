@@ -55,7 +55,8 @@ enum Action {
 	RETREAT,
 	HEADBUTT,
 	RAM,
-	COUNTER
+	COUNTER,
+	KICK
 }
 enum Link { SINGLE, ALL, ANY, UNLESS }
 const ATTACKS := [
@@ -73,7 +74,8 @@ const ATTACKS := [
 	Action.RETREAT,
 	Action.HEADBUTT,
 	Action.RAM,
-	Action.COUNTER
+	Action.COUNTER,
+	Action.KICK
 ]
 const DEFENSE := [Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW, Action.BACK, Action.SLIP]
 const RUNS := [Action.RUSH, Action.RAM]
@@ -131,11 +133,12 @@ const ACTIONS := [
 	"Прямой на отходе",
 	"Удар головой",
 	"Таран с разбега",
-	"Ответный удар"
+	"Ответный удар",
+	"Ногой в корпус"
 ]
 const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6, 8]
 const ACTION_MHZ := [
-	18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13, 16, 11, 13, 18, 14
+	18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13, 16, 11, 13, 18, 14, 17
 ]
 const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
 const DESCRIPTIONS := [
@@ -144,7 +147,7 @@ const DESCRIPTIONS := [
 	"Защищается и отвечает в момент возврата руки. На сближении встречает прямым.",
 	"Идёт на таран. Вблизи бьёт головой, на средней дистанции атакует корпус.",
 	"Встречает соперника длинным прямым на отходе и меняет угол атаки.",
-	"Чередует атаки по ногам с ударами в голову и корпус."
+	"Бьёт ногой в корпус, атакует опоры и добивает уставшего соперника в голову."
 ]
 const PAGE_SIZE := 6
 const SIZE := 18
@@ -200,7 +203,7 @@ func _init(preset := 0) -> void:
 				rule(Sensor.ATTACK, Action.BLOCK, 72, true, Link.SINGLE, Sensor.ALWAYS, 40, 22),
 				rule(Sensor.NEAR, Action.BODY, 55),
 				rule(Sensor.FAR, Action.RUSH, 65, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
-				rule(Sensor.GUARD, Action.LEGS, 75, false)
+				rule(Sensor.HIGH_GUARD, Action.KICK, 87, true, Link.SINGLE, Sensor.ALWAYS, 40, 40)
 			]
 		2:
 			slots = [
@@ -237,7 +240,7 @@ func _init(preset := 0) -> void:
 				rule(Sensor.FOE_TIRED, Action.HEAD, 85),
 				rule(Sensor.TIRED, Action.REST, 80),
 				rule(Sensor.NEAR, Action.LEGS, 70, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
-				rule(Sensor.NEAR, Action.BODY, 40),
+				rule(Sensor.NEAR, Action.KICK, 74, true, Link.SINGLE, Sensor.ALWAYS, 40, 45),
 				rule(Sensor.LOW, Action.COVER_LOW, 95, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		_:
@@ -385,20 +388,34 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 		if slot.action in ATTACKS:
 			if not can_strike:
 				continue
-			if slot.action in RUNS:
-				if distance < B.RUN_START or distance > B.RUN_RANGE:
+			if (
+				slot.action not in [Action.KICK, Action.RAM, Action.HEADBUTT]
+				and not (bot.working(&"ArmL") or bot.working(&"ArmR"))
+			):
+				continue
+			if slot.action == Action.KICK:
+				if (
+					distance < B.KICK_MIN
+					or distance > B.KICK_RANGE
+					or bot.stamina < B.KICK_COST + B.OVERHEAT
+					or not bot.can_kick()
+				):
+					continue
+			elif slot.action in RUNS:
+				if not bot.mobile() or distance < B.RUN_START or distance > B.RUN_RANGE:
 					continue
 				var cost := B.HEAD_COST
 				if slot.action == Action.RUSH:
 					cost = minf(
-						bot.attack_cost("R") if bot.hp.ArmR > 0 else INF,
-						bot.attack_cost("L") if bot.hp.ArmL > 0 else INF
+						bot.attack_cost("R") if bot.working(&"ArmR") else INF,
+						bot.attack_cost("L") if bot.working(&"ArmL") else INF
 					)
 				if bot.stamina < cost + B.RUN_COST + B.OVERHEAT:
 					continue
 			elif slot.action == Action.HEADBUTT:
 				if (
-					distance > B.HEAD_RANGE
+					not bot.mobile()
+					or distance > B.HEAD_RANGE
 					or distance < .55
 					or bot.stamina < B.HEAD_COST + B.OVERHEAT
 				):
@@ -416,7 +433,7 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 				continue
 			if slot.action in [Action.JAB, Action.CROSS]:
 				var side := "R" if slot.action == Action.JAB else "L"
-				if bot.hp["Arm" + side] <= 0 or bot.stamina < bot.attack_cost(side):
+				if not bot.working("Arm" + side) or bot.stamina < bot.attack_cost(side):
 					continue
 		match slot.action:
 			Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW:

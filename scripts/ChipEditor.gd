@@ -462,6 +462,8 @@ func refresh() -> void:
 	if slot.sensor in [Program.Sensor.LANDED, Program.Sensor.MISSED, Program.Sensor.BLOCKED]:
 		hint.text = "Робот помнит результат последнего удара 2,5 с или до начала следующей атаки."
 	match slot.action:
+		Program.Action.KICK:
+			hint.text = "Нужны обе ноги и дистанция 0,99–1,16 м. Запас стамины от 47, расход 32. Сильный удар в корпус сбивает с ног."
 		Program.Action.RUSH, Program.Action.RAM:
 			hint.text = "Для разбега нужно 1,24–1,94 м и ещё 8 стамины. Добавьте второй удар на ближней дистанции."
 		Program.Action.HEADBUTT:
@@ -482,6 +484,13 @@ func refresh() -> void:
 		hint.text = "Это правило не сработает. Второе условие исключает первое."
 	elif (
 		slot.enabled
+		and slot.action == Program.Action.KICK
+		and slot.sensor == Program.Sensor.INSIDE
+		and slot.link != Program.Link.ANY
+	):
+		hint.text = "Вплотную нет места для удара ногой. Выберите условие «В зоне удара»."
+	elif (
+		slot.enabled
 		and slot.action in Program.RUNS
 		and slot.sensor in [Program.Sensor.NEAR, Program.Sensor.INSIDE]
 		and slot.link != Program.Link.ANY
@@ -491,6 +500,7 @@ func refresh() -> void:
 		slot.enabled
 		and slot.action in Program.ATTACKS
 		and slot.action not in Program.RUNS
+		and slot.action != Program.Action.KICK
 		and slot.sensor == Program.Sensor.FAR
 		and slot.link != Program.Link.ANY
 	):
@@ -507,6 +517,7 @@ func has_strike() -> bool:
 				slot.sensor != Program.Sensor.FAR
 				or slot.link == Program.Link.ANY
 				or slot.action in Program.RUNS
+				or slot.action == Program.Action.KICK
 			)
 			and slot.action in Program.ATTACKS
 		):
