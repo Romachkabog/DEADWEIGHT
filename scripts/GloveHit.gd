@@ -8,21 +8,23 @@ var impulse := 0.0
 var contact_impulse := 0.0
 var drive := Vector3.ZERO
 var receiver: RigidBody3D
-var glove: RigidBody3D
+var source: RigidBody3D
+var head_attack := false
 var resolved := false
 var damage := 0
 var recoil_damage := 0
 var blocked := false
 var impact := Vector3.ZERO
-var striking_arm: StringName
+var striking_zone: StringName
 
 
 # Select the strongest zone, and the strongest contact within it for the actuator.
 func sample(attacker: Rig, defender: Rig) -> bool:
 	if zone != &"" or not attacker.can_hit():
 		return false
-	var arm: RigidBody3D = attacker.get_node("Fore" + attacker.hand)
-	var state := PhysicsServer3D.body_get_direct_state(arm.get_rid())
+	head_attack = Rig.Punch.uses_head(attacker.technique)
+	var striker: RigidBody3D = attacker.get_node("Head" if head_attack else "Fore" + attacker.hand)
+	var state := PhysicsServer3D.body_get_direct_state(striker.get_rid())
 	var totals := {}
 	var contacts := {}
 	var strengths := {}
@@ -33,10 +35,22 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		var part := defender.hit_zone(body)
 		if part == &"":
 			continue
-		var owner_id := arm.shape_find_owner(state.get_contact_local_shape(i))
-		if arm.shape_owner_get_owner(owner_id).name != &"Glove":
-			continue
+		if not head_attack:
+			var owner_id := striker.shape_find_owner(state.get_contact_local_shape(i))
+			if striker.shape_owner_get_owner(owner_id).name != &"Glove":
+				continue
 		var normal := state.get_contact_local_normal(i)
+		if head_attack:
+			# Reject a blow to the back of the helmet or a passive brush.
+			var forward := attacker.pelvis.global_basis.x
+			if (
+				normal.dot(forward) > -.22
+				or (
+					(state.get_contact_local_position(i) - striker.global_position).dot(forward)
+					< .035
+				)
+			):
+				continue
 		var strength := absf(state.get_contact_impulse(i).dot(normal))
 		totals[part] = totals.get(part, 0.0) + strength
 		if strength > strengths.get(part, 0.):
@@ -51,22 +65,28 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	var index: int = contacts[zone]
 	impact = state.get_contact_local_position(index)
 	receiver = state.get_contact_collider_object(index)
-	glove = arm
+	source = striker
 	contact_impulse = impulse
-	striking_arm = StringName("Arm" + attacker.hand)
+	striking_zone = &"Head" if head_attack else StringName("Arm" + attacker.hand)
 	blocked = defender.guarding and zone in [&"ArmL", &"ArmR"]
 	if attacker.dueling and attacker.kit and not attacker.yielding:
 		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
 		if attacker.technique in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT]:
 			factor = B.ARC_DRIVE
-		# Jolt reports the normal pointing into the glove. Push back along it.
-		var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_arm)
+		if head_attack:
+			factor = B.RAM_DRIVE if attacker.technique == Rig.Punch.RAM else B.HEAD_DRIVE
+		elif attacker.technique == Rig.Punch.RETREAT:
+			factor = .86
+		elif attacker.technique == Rig.Punch.RUSH:
+			factor = B.CROSS_DRIVE
+		# Jolt reports the normal pointing into the striking part. Push back along it.
+		var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_zone)
 		drive = -state.get_contact_local_normal(index) * minf(limit, contact_impulse * factor)
 		impulse += drive.length()
 	return true
 
 
-# Sample both gloves before resolving either side of a simultaneous exchange.
+# Sample both attackers before resolving either side of a simultaneous exchange.
 func resolve(attacker: Rig, defender: Rig) -> void:
 	if resolved or zone == &"" or attacker.connected:
 		return
@@ -74,13 +94,15 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 	# Jolt already delivered the collision. Only add the paired follow-through.
 	if not drive.is_zero_approx():
 		receiver.apply_impulse(drive, impact - receiver.global_position)
-		glove.apply_impulse(-drive, impact - glove.global_position)
+		source.apply_impulse(-drive, impact - source.global_position)
 	attacker.connected = true
 	attacker.remember(Rig.Outcome.BLOCKED if blocked else Rig.Outcome.LANDED)
 	attacker.recoil()
 	var raw := impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
 	if blocked:
-		defender.spend(B.BLOCK_COST)
+		defender.spend(B.MATCH_BLOCK_COST if defender.dueling else B.BLOCK_COST)
+		if defender.dueling:
+			defender.regen_delay = B.DEFENSE_REGEN_DELAY
 	elif not defender.dueling or zone in [&"Head", &"Torso"]:
 		defender.stagger = B.STAGGER_TIME
 		if defender.dueling:
@@ -89,6 +111,7 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 		else:
 			defender.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
 	damage = defender.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))
+	var wear := B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL
 	recoil_damage = attacker.apply_damage(
-		striking_arm, raw * (B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL)
+		striking_zone, raw * (B.HEAD_RECOIL if head_attack else wear)
 	)

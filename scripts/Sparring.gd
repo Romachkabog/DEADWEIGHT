@@ -27,6 +27,9 @@ var length_button: Button
 var stats_button: Button
 var round_label: Label
 var length_index := 0
+var rounds := B.ROUNDS
+var settings: HBoxContainer
+var rounds_label: Label
 var match_seed := 0
 var editor: Editor
 var editor_button: Button
@@ -90,6 +93,7 @@ func prepare() -> void:
 	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
 	judge = Referee.new()
+	judge.round_limit = rounds
 	judge.round_seconds = B.ROUND_LENGTHS[length_index]
 	judge.remaining = judge.round_seconds
 	brains = []
@@ -362,7 +366,19 @@ func build_controls() -> void:
 	build_buttons.append(action(keys, "[1/2] Левый", toggle_build.bind(0)))
 	build_buttons.append(action(keys, "[3] Правый", toggle_build.bind(1)))
 	editor_button = action(keys, "[C] Чипы", open_editor)
-	length_button = action(keys, "[T] %d с" % B.ROUND_SECONDS, cycle_duration)
+	settings = HBoxContainer.new()
+	settings.position = Vector2(0, 552)
+	settings.custom_minimum_size.x = 1100
+	settings.alignment = BoxContainer.ALIGNMENT_CENTER
+	settings.add_theme_constant_override("separation", 10)
+	layer.add_child(settings)
+	action(settings, "−", change_rounds.bind(-1))
+	rounds_label = caption(settings, "", 16, WHITE)
+	rounds_label.custom_minimum_size.x = 148
+	rounds_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rounds_label.tooltip_text = "N — следующий формат, Shift + N — предыдущий"
+	action(settings, "+", change_rounds.bind(1))
+	length_button = action(settings, "", cycle_duration)
 	stats_button = action(keys, "[I] Итоги", toggle_stats)
 	stats_button.hide()
 	start_button = action(keys, "[Пробел] Бой", start_pressed, true)
@@ -441,6 +457,12 @@ func apply_programs(pair: Array) -> void:
 	close_editor()
 
 
+func change_rounds(step: int) -> void:
+	if setup_allowed():
+		rounds = wrapi(rounds + step, 1, B.MAX_ROUNDS + 1)
+		prepare()
+
+
 func cycle_duration() -> void:
 	if setup_allowed():
 		length_index = (length_index + 1) % B.ROUND_LENGTHS.size()
@@ -511,6 +533,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match event.physical_keycode:
 		KEY_G:
 			open_garage()
+		KEY_N:
+			change_rounds(-1 if event.shift_pressed else 1)
 		KEY_T:
 			cycle_duration()
 		KEY_I:
@@ -553,6 +577,8 @@ func update_panel(i: int) -> void:
 	report_energy(bot, board.state, board.bar)
 	if not bot.upright():
 		board.state.text = "Подъём" if bot.phase == Rig.Phase.RISING else "На настиле"
+	elif bot.running:
+		board.state.text = "Сближение   %d%%" % bot.stamina
 	elif bot.attacking and not bot.overheated:
 		var title := Rig.Punch.title(bot.technique, bot.hand, bot.low_target)
 		board.state.text = "%s   %d%%" % [title, bot.stamina]
@@ -561,10 +587,12 @@ func update_panel(i: int) -> void:
 
 
 func update_board() -> void:
-	round_label.text = "DEADWEIGHT    /    РАУНД  %d ИЗ %d" % [judge.round_number, B.ROUNDS]
-	length_button.text = "[T] %d с" % judge.round_seconds
-	length_button.disabled = not setup_allowed()
-	length_button.visible = judge.phase != Phase.FINISHED
+	round_label.text = (
+		"DEADWEIGHT    /    РАУНД  %d ИЗ %d" % [judge.round_number, judge.round_limit]
+	)
+	settings.visible = setup_allowed() and not scorecard.visible
+	rounds_label.text = "[N] Раунды   %d" % rounds
+	length_button.text = "[T] Раунд   %d с" % judge.round_seconds
 	stats_button.text = "[I] Скрыть" if scorecard.visible else "[I] Итоги"
 	var clock_seconds := ceili(judge.remaining)
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
@@ -577,10 +605,9 @@ func update_board() -> void:
 	match judge.phase:
 		Phase.READY:
 			callout.text = "Гараж [G]    ·    Чипы [C]    ·    Бой [Пробел]"
-			result.text = (
-				"%d раунда по %d с  ·  Перерыв %d с"
-				% [B.ROUNDS, judge.round_seconds, B.CORNER_SECONDS]
-			)
+			result.text = "%d × %d с" % [judge.round_limit, judge.round_seconds]
+			if judge.round_limit > 1:
+				result.text += "  ·  Перерыв %d с" % B.CORNER_SECONDS
 		Phase.INTRO:
 			callout.text = "До гонга   %d" % ceili(judge.intro)
 		Phase.FIGHT:
@@ -591,7 +618,7 @@ func update_board() -> void:
 				result.text = "Попадания   %d  /  %d" % landed
 		Phase.RETURNING:
 			callout.text = "Гонг  ·  Раунд %d завершён" % judge.round_number
-			result.text = "По углам" if judge.round_number < B.ROUNDS else "Решение судей"
+			result.text = "По углам" if judge.round_number < judge.round_limit else "Решение судей"
 		Phase.COUNT:
 			var index := 0 if judge.clocks[0] >= judge.clocks[1] else 1
 			var down_name: String = "Оба бойца" if judge.double_down else names[index]

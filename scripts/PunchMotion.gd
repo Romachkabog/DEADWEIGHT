@@ -2,7 +2,11 @@ extends RefCounted
 
 const B = preload("res://scripts/BalanceConfig.gd")
 
-enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB }
+enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB, RUSH, RETREAT, HEADBUTT, RAM }
+
+
+static func uses_head(kind: int) -> bool:
+	return kind in [HEADBUTT, RAM]
 
 
 static func title(kind: int, side: String, low: bool) -> String:
@@ -17,6 +21,14 @@ static func title(kind: int, side: String, low: bool) -> String:
 			return "Апперкот"
 		STEP_JAB:
 			return "Джеб с шагом"
+		RUSH:
+			return "Удар с разбега"
+		RETREAT:
+			return "На отходе"
+		HEADBUTT:
+			return "Удар головой"
+		RAM:
+			return "Таран"
 	return "Джеб" if side == "R" else "Кросс"
 
 
@@ -30,12 +42,24 @@ static func draw(kind: int, lead: bool) -> float:
 			return .195
 		STEP_JAB:
 			return .125
+		RETREAT:
+			return .045
+		RUSH:
+			return .095
+		HEADBUTT:
+			return .118
+		RAM:
+			return .072
 	return B.JAB_DRAW if lead else B.CROSS_DRAW
 
 
 static func duration_scale(kind: int, lead: bool) -> float:
 	# The jab has a short path. Allow time for the elbow to get outside on an arc.
 	match kind:
+		RETREAT:
+			return .88 if lead else .76
+		RUSH:
+			return .98 if lead else .86
 		HOOK, OVERHAND:
 			return 1.24 if lead else 1.05
 		UPPERCUT:
@@ -46,6 +70,12 @@ static func duration_scale(kind: int, lead: bool) -> float:
 static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 	var drive := smoothstep(0., .75, reach)
 	match kind:
+		HEADBUTT, RAM:
+			return 0.
+		RETREAT:
+			return .48 * drive - .04 * load
+		RUSH:
+			return .54 * drive - .23 * load
 		HOOK:
 			return .59 * drive - .30 * load
 		OVERHAND:
@@ -101,9 +131,17 @@ static func pose(
 		punch.x += .54 * arc
 		punch.z -= side * .25 * arc
 		return punch
+	if kind == RETREAT:
+		# Extend early and keep the shoulder behind the glove while the rear foot leaves.
+		var screen := Vector4(lift - .075, .055, bearing + .045 * side, 0.)
+		var punch := guard.lerp(screen, reach)
+		if not returning:
+			punch.x += .44 * arc
+			punch.y -= .21 * arc
+		return punch
 	var flex := lerpf(2.42, .105, smoothstep(.04, 1., reach))
 	var pitch := lerpf(rest, lift - .055, reach)
-	pitch -= load * (.14 if lead else .29)
+	pitch -= load * (.34 if kind == RUSH else (.14 if lead else .29))
 	pitch += arc * (.53 if high else (-.075 if not low else .02))
 	yaw = lerpf(yaw, bearing + side * (.044 + .144 * arc), smoothstep(0., .40, reach + .235 * load))
 	return Vector4(pitch, flex, yaw, 0.)

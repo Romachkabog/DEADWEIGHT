@@ -51,7 +51,8 @@ func tick(
 	rate: float,
 	relaxed: float,
 	right: bool,
-	left: bool
+	left: bool,
+	running := false
 ) -> void:
 	cooldown = maxf(0., cooldown - dt)
 	dodge_time = maxf(0., dodge_time - dt)
@@ -95,7 +96,7 @@ func tick(
 			var pace := clampf(minf(goal.length(), intent.length() + .45), .71, 1.05)
 			var travel := intent.normalized() * pace * swing
 			finish = Vector2(
-				travel.x * lerpf(B.STRIDE_LENGTH, B.RETURN_STRIDE, relaxed),
+				travel.x * (.158 if running else lerpf(B.STRIDE_LENGTH, B.RETURN_STRIDE, relaxed)),
 				maxf(0., travel.y * B.STEP_SIDE)
 			)
 			# Set the trailing foot down in stance before changing flanks.

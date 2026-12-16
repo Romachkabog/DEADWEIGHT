@@ -14,6 +14,7 @@ const DEBRIS_LAYER := 8
 enum Outcome { NONE, LANDED, BLOCKED, MISSED }
 var outcome := Outcome.NONE
 var memory_time := 0.
+var counter_window := 0.
 
 enum Phase { STANDING, FALLING, DOWN, RISING, RECOVERED }
 
@@ -34,6 +35,7 @@ var dueling := false
 var hand := "R"
 var connected := false
 var stride := 0.0
+var running := false
 var feet := Footwork.new()
 var tracking_error := 0.0
 var evading: bool:
@@ -413,7 +415,9 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 	connected = false
 	outcome = Outcome.NONE
 	memory_time = 0.
+	counter_window = 0.
 	stride = 0
+	running = false
 	feet = Footwork.new()
 	tracking_error = 0.0
 	heading = 0
@@ -475,6 +479,9 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 		hip + Vector3(.034, .838, 0) if kit else hip + Vector3.UP * .86,
 		Vector3(.291, .28, .296) if kit else Vector3(.4, .32, .44)
 	)
+	if kit:
+		head.max_contacts_reported = 16
+		head.continuous_cd = true
 	shell.chassis(pelvis, torso, head)
 	waist = ball_drive(pelvis, torso, hip + Vector3.UP * .1, Vector3.ONE * .6)
 	connect_parts(torso, head, hip + Vector3.UP * .68, -0.6, 0.6)
@@ -492,7 +499,7 @@ func strike() -> void:
 
 func spend(cost: float) -> void:
 	stamina = maxf(0, stamina - cost)
-	regen_delay = B.REGEN_DELAY
+	regen_delay = B.MATCH_REGEN_DELAY if dueling else B.REGEN_DELAY
 	if overheated:
 		guarding = false
 
@@ -550,6 +557,7 @@ func evade(side: float) -> void:
 		return
 	feet.evade(side)
 	spend(B.DODGE_COST)
+	regen_delay = B.DEFENSE_REGEN_DELAY
 
 
 func can_guard() -> bool:
@@ -669,6 +677,7 @@ func change_phase(next: Phase) -> void:
 				foot.physics_material_override.friction = grip
 	phase = next
 	if next == Phase.FALLING:
+		running = false
 		feet = Footwork.new()
 		airborne = 0.0
 		release_guard = 0.0
@@ -771,6 +780,13 @@ func stabilize() -> void:
 		and upright()
 		and (forward_foot.get_contact_count() or rear_foot.get_contact_count())
 	):
+		if running and planted() and not yielding:
+			# Limit boot thrust to the planned running speed and supported stance.
+			var forward := pelvis.global_basis.x.slide(Vector3.UP).normalized()
+			var speed := pelvis.linear_velocity.dot(forward)
+			var traction := clampf((B.RUN_PACE * step_rate - speed) * 7., 0., B.RUN_ACCEL)
+			var support_factor := 1. - smoothstep(.16, .33, tilt.length())
+			pelvis.apply_central_force(forward * total_mass * traction * support_factor)
 		var turn := wrapf(heading - pelvis.rotation.y, -PI, PI)
 		# Large soles resist yaw. A pivot unloads alternating heels while the
 		# drive budget scales with the weight supported by the remaining foot.
@@ -807,6 +823,12 @@ func box_arm(side: String, reach: float) -> void:
 		upper = (1.34 if lead else 1.26) if high_guard else (0.09 if lead else -.045)
 		lower = 3.268 if high_guard else 1.95
 		yaw = sign_z * (.65 if high_guard else .585)
+	elif running or (attacking and Punch.uses_head(technique)):
+		# Both elbows fold back clear of the visor. No glove hit window here.
+		var fold := 1. if running or release_time < 0. else reach
+		upper = lerpf(upper, -.62, fold)
+		lower = lerpf(lower, 1.68, fold)
+		yaw = lerpf(yaw, -.52 * sign_z, fold)
 	elif attacking and side == hand:
 		var origin := torso.position + torso.basis * Vector3(0, .18, sign_z * kit.shoulder_span())
 		var offset := pelvis.basis.inverse() * (punch_point - origin)
@@ -871,6 +893,16 @@ func aim(reach: float) -> void:
 			# Carry the shoulder forward on a body shot as the knees load.
 			targets["Torso"] -= .067 * reach
 	targets["Head"] = 0.0
+	if kit and upright():
+		if running:
+			targets["Torso"] -= .15
+		elif attacking and Punch.uses_head(technique):
+			targets["Torso"] = -.08 + .15 * windup - .51 * reach
+			targets["Head"] = .24 * windup - .88 * reach
+		elif attacking and technique == Punch.RUSH:
+			targets["Torso"] -= .09 * reach
+		elif attacking and technique == Punch.RETREAT:
+			targets["Torso"] += .12 * windup
 	if stagger > 0:
 		var kick := recoil_angle()
 		targets["Torso"] += kick
@@ -963,12 +995,17 @@ func aim(reach: float) -> void:
 			height += feet.landing(sign_z, relaxed)
 			sway[side] = -atan2(lateral, height)
 			height = Vector2(lateral, height).length()
+		var thrust := B.SHIFT
+		if attacking and Punch.uses_head(technique):
+			thrust = .126
+		elif attacking and technique == Punch.RUSH:
+			thrust = .094
 		var dx := (
 			x
 			- (
 				B.HIP_X
 				+ (0.03 if low_target else -0.12) * tuck
-				+ B.SHIFT * reach
+				+ thrust * reach
 				+ advance * B.HIP_FOLLOW
 			)
 		)
@@ -1049,11 +1086,12 @@ func begin_attack(
 	connected = false
 	outcome = Outcome.NONE
 	memory_time = 0.
+	counter_window = 0.
 	guarding = false
 	high_target = high
 	low_target = low
 	attacking = true
-	spend(attack_cost(side))
+	spend(B.HEAD_COST if Punch.uses_head(technique) else attack_cost(side))
 	strike_time = 0
 	release_time = -1
 	clock = 0
@@ -1065,12 +1103,16 @@ func can_hit() -> bool:
 		attacking
 		and not connected
 		and extension > 0.0
-		and (release_time < 0 or strike_time - release_time <= B.CONTACT_HOLD)
+		and (
+			release_time < 0
+			or strike_time - release_time <= (.15 if Punch.uses_head(technique) else B.CONTACT_HOLD)
+		)
 	)
 
 
 func recoil() -> void:
 	if release_time < 0:
+		counter_window = B.COUNTER_WINDOW
 		release_reach = extension
 		release_time = strike_time
 
@@ -1078,7 +1120,8 @@ func recoil() -> void:
 func attack_motion(dt: float) -> float:
 	if not attacking:
 		return 0.0
-	strike_time += dt * drive_rate(StringName("Arm" + hand))
+	var head_attack := Punch.uses_head(technique)
+	strike_time += dt * drive_rate(&"Head" if head_attack else StringName("Arm" + hand))
 	var draw_time := Punch.draw(technique, hand == "R") if kit else B.DRAW
 	# A head shot commits at the end of the wind-up. The neck can move
 	# faster than a fully extending arm can correct its aim.
@@ -1093,6 +1136,8 @@ func attack_motion(dt: float) -> float:
 		duration = kit.duration(int(hand == "R"))
 		if not low_target:
 			duration *= Punch.duration_scale(technique, hand == "R")
+	if head_attack:
+		duration = .21 if technique == Punch.HEADBUTT else .164
 	windup = smoothstep(0, draw_time, strike_time) * (1 - smoothstep(0, duration * 0.6, t))
 	extension = smoothstep(0, duration, t)
 	if t >= duration:
@@ -1102,7 +1147,11 @@ func attack_motion(dt: float) -> float:
 		var back := (B.JAB_RETURN if hand == "R" else B.CROSS_RETURN) if kit else B.RETURN
 		if kit and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT]:
 			back = .34
-		extension = release_reach * (1 - smoothstep(B.CONTACT_HOLD, back, pull))
+		if head_attack:
+			back = .46
+		extension = (
+			release_reach * (1 - smoothstep(.15 if head_attack else B.CONTACT_HOLD, back, pull))
+		)
 		if (
 			pull > back + (0.10 if kit else B.RESET_DELAY)
 			and (not low_target or strike_time > 1.15)
@@ -1119,6 +1168,7 @@ func remember(result: Outcome) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	counter_window = maxf(0., counter_window - dt) if upright() else 0.
 	if outcome != Outcome.NONE:
 		memory_time -= dt
 		if memory_time <= 0. or not upright():
@@ -1184,10 +1234,11 @@ func _physics_process(dt: float) -> void:
 			Vector2(stride, sidestep),
 			turn,
 			pelvis.basis.y.angle_to(Vector3.UP),
-			step_rate,
+			step_rate * (B.RUN_SPEED if running else 1.),
 			relaxed,
 			forward_foot.get_contact_count() > 0,
-			rear_foot.get_contact_count() > 0
+			rear_foot.get_contact_count() > 0,
+			running
 		)
 	aim(reach)
 	drive_waist(reach)

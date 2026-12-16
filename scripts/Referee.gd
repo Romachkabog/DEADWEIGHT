@@ -5,6 +5,7 @@ enum Phase { READY, INTRO, FIGHT, COUNT, RETURNING, CORNER, FINISHED }
 
 var phase := Phase.READY
 var round_number := 1
+var round_limit := B.ROUNDS
 var round_seconds := B.ROUND_SECONDS
 var remaining := B.ROUND_SECONDS
 var corner_left := 0.0
@@ -80,7 +81,7 @@ func bell() -> void:
 func after_walk() -> void:
 	if phase != Phase.RETURNING:
 		return
-	if round_number < B.ROUNDS:
+	if round_number < round_limit:
 		phase = Phase.CORNER
 		corner_left = B.CORNER_SECONDS
 	else:

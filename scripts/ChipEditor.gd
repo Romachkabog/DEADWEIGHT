@@ -461,6 +461,15 @@ func refresh() -> void:
 	var slot: Dictionary = program.slots[focused]
 	if slot.sensor in [Program.Sensor.LANDED, Program.Sensor.MISSED, Program.Sensor.BLOCKED]:
 		hint.text = "Робот помнит результат последнего удара 2,5 с или до начала следующей атаки."
+	match slot.action:
+		Program.Action.RUSH, Program.Action.RAM:
+			hint.text = "Для разбега нужно 1,24–1,94 м и ещё 8 стамины. Добавьте второй удар на ближней дистанции."
+		Program.Action.HEADBUTT:
+			hint.text = "Удар вблизи расходует 23 стамины и изнашивает шлем. При прочности головы ниже 38% он недоступен."
+		Program.Action.RETREAT:
+			hint.text = "Длинный прямой с шагом назад. У канатов робот выберет другое доступное действие."
+		Program.Action.COUNTER:
+			hint.text = "Ответ доступен при возврате соперника в стойку. Добавьте обычную атаку с меньшим приоритетом."
 	if choice != Loadout.CUSTOM:
 		hint.text = "Чтобы робот использовал эту схему, нажмите «Установить», затем «Сохранить»."
 	if extra > 0:
@@ -473,11 +482,19 @@ func refresh() -> void:
 		hint.text = "Это правило не сработает. Второе условие исключает первое."
 	elif (
 		slot.enabled
+		and slot.action in Program.RUNS
+		and slot.sensor in [Program.Sensor.NEAR, Program.Sensor.INSIDE]
+		and slot.link != Program.Link.ANY
+	):
+		hint.text = "Слишком близко для разбега. Выберите условие «Враг далеко»."
+	elif (
+		slot.enabled
 		and slot.action in Program.ATTACKS
+		and slot.action not in Program.RUNS
 		and slot.sensor == Program.Sensor.FAR
 		and slot.link != Program.Link.ANY
 	):
-		hint.text = "Слишком далеко для атаки. Попробуйте «Сблизиться» или условие «В зоне удара»."
+		hint.text = "Слишком далеко для этого удара. Выберите разбег или условие «В зоне удара»."
 	if not has_strike():
 		hint.text = "Нет активных ударов. Робот сможет двигаться и защищаться, но сам не атакует."
 
@@ -486,7 +503,11 @@ func has_strike() -> bool:
 	for slot in program.slots:
 		if (
 			slot.enabled
-			and (slot.sensor != Program.Sensor.FAR or slot.link == Program.Link.ANY)
+			and (
+				slot.sensor != Program.Sensor.FAR
+				or slot.link == Program.Link.ANY
+				or slot.action in Program.RUNS
+			)
 			and slot.action in Program.ATTACKS
 		):
 			return true

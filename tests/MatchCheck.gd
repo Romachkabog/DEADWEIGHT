@@ -83,7 +83,7 @@ func run() -> void:
 	root.add_child(stage)
 	current_scene = stage
 	await process_frame
-	for length in [45, 10, 15, 30]:
+	for length in [45, 60, 10, 15, 30]:
 		press(KEY_T)
 		check(stage.judge.remaining == length, "Round duration selection")
 	stage.loadouts[0].custom.slots[0].priority = 73
@@ -148,7 +148,7 @@ func run() -> void:
 		"Corner did not pause arena"
 	)
 	await process_frame
-	for key in [KEY_1, KEY_2, KEY_3, KEY_T, KEY_M, KEY_R, KEY_TAB, KEY_C]:
+	for key in [KEY_1, KEY_2, KEY_3, KEY_N, KEY_T, KEY_M, KEY_R, KEY_TAB, KEY_C]:
 		press(key)
 	var pos: Vector3 = a.pelvis.global_position
 	for tick in 120:

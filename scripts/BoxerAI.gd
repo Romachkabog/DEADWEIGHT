@@ -32,6 +32,11 @@ var last_high := true
 var last_aim_high := false
 var previous_technique := -1
 var exiting := false
+var entry := -1
+var entry_time := 0.
+var defended := false
+var counters := 0
+var pursuit := 0.
 
 
 func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_MHZ) -> void:
@@ -50,6 +55,9 @@ func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_
 
 
 func stop(bot: Rig) -> void:
+	entry = -1
+	defended = false
+	bot.running = false
 	bot.tracking_error = 0.
 	bot.sidestep = 0.0
 	bot.stride = 0.0
@@ -113,6 +121,34 @@ func evade_high(bot: Rig, other: Rig) -> void:
 	bot.evade(side)
 
 
+# A charge commits to a real gait. Release the strike when the remaining gap
+# and closing speed fit its arc, or abandon it if the opponent left the lane.
+func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) -> void:
+	entry_time += dt
+	var head := entry != Action.RUSH
+	var closing := (bot.pelvis.linear_velocity - other.pelvis.linear_velocity).dot(
+		bot.pelvis.global_basis.x
+	)
+	var trigger := (.705 if head else 1.035) + clampf(closing, 0., 1.25) * .10
+	var unsafe := bot.yielding or bot.stagger > 0. or other.airborne > .085
+	if head and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO:
+		unsafe = true
+	if entry_time > B.RUN_LIMIT or error > .42 or unsafe:
+		entry = -1
+		bot.running = false
+		bot.stride = 0.
+		wait_time = .24
+		return
+	bot.sidestep = 0.
+	bot.stride = 1.48
+	if distance > trigger:
+		return
+	var action := entry
+	entry = -1
+	bot.running = false
+	launch(bot, other, action)
+
+
 func decide(bot: Rig, other: Rig, dt: float) -> void:
 	for i in timers.size():
 		if timers[i] > 0.:
@@ -131,13 +167,19 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	var turn_rate := .22 if bot.attacking else (1.65 if bot.guarding else 3.4)
 	turn_rate *= 1. - .66 * smoothstep(.14, .38, lean)
 	bot.heading = rotate_toward(bot.heading, desired, dt * turn_rate)
-	if bot.upright() and not bot.attacking:
+	if bot.upright() and not bot.attacking and entry < 0:
 		circle(bot, other, distance, dt)
+		# Stop mirroring an orbit when both boxers have drifted out of reach.
+		if distance > B.ATTACK_DISTANCE and not resting and wait_time <= 0.:
+			pursuit += dt
+			bot.sidestep *= 1. - .83 * smoothstep(.18, .64, pursuit)
+		else:
+			pursuit = 0.
 	# Only read the level of a punch once its extension is over. A new combination
 	# can exploit a repeated guard without bypassing the actual arm colliders.
 	if other.attacking and other.release_time >= 0:
 		last_high = other.high_target
-	if strikes > 0 or distance < 1.28:
+	if strikes > 0 or distance < B.RUN_RANGE:
 		wait_time -= dt
 	displayed_for -= dt
 	if displayed_for <= 0:
@@ -149,12 +191,37 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	if not bot.upright():
 		stop(bot)
 		return
+	if entry >= 0:
+		# A telegraphed attack can interrupt a long approach, but only if
+		# the installed program actually has a matching defensive rule.
+		var interrupt := -1
+		if (
+			other.attacking
+			and other.release_time < 0
+			and distance > (1.02 if entry == Action.RAM else 1.15)
+			and reaction <= 0.
+		):
+			interrupt = program.choose(bot, other, distance, false, timers)
+		if interrupt < 0 or program.slots[interrupt].action not in Program.DEFENSE:
+			approach(bot, other, distance, error, dt)
+			return
+		entry = -1
+		bot.running = false
+		bot.stride = 0.
+		wait_time = .09
 	if bot.attacking:
 		# Commit to the line on entry. Only step off it once the glove is returning.
 		bot.stride = 0.
 		bot.sidestep = 0.
-		if bot.release_time < 0:
-			if bot.technique == Punch.STEP_JAB and distance > .96 and error < .22:
+		if bot.technique == Punch.RETREAT:
+			if bot.strike_time < .43 and not Program.at_ropes(bot):
+				bot.stride = -1.08
+		elif bot.release_time < 0:
+			if bot.technique == Punch.RUSH and distance > .93:
+				bot.stride = 1.18
+			elif Punch.uses_head(bot.technique) and distance > .64:
+				bot.stride = .84
+			elif bot.technique == Punch.STEP_JAB and distance > .96 and error < .22:
 				bot.stride = .85
 		elif exiting and bot.strike_time - bot.release_time > .14 and not bot.low_target:
 			circle(bot, other, distance, dt)
@@ -170,9 +237,21 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		resting = true
 	if bot.stamina >= B.RESUME_STAMINA:
 		resting = false
-	# Leave a clinch before accepting another attack or lifting the guard.
-	if distance < 0.872 or bot.yielding or other.airborne > 0.085:
-		clear_time = 0.44
+	# Once the outgoing arm has lost its hit window, release the cover. The
+	# response still has to win the chip priority and the physical readiness test.
+	var opening := other.counter_window > 0. and not other.can_hit()
+	if defended and opening:
+		guard_time = 0.
+		exit_time = 0.
+		wait_time = minf(wait_time, .05)
+		if bot.stamina >= bot.attack_cost(lead) + B.OVERHEAT:
+			resting = false
+		defended = false
+	if not other.attacking and not opening:
+		defended = false
+	# Let a close-range rule work before automatically clearing a clinch.
+	if distance < .79 or bot.yielding or other.airborne > .085:
+		clear_time = .30
 	if clear_time > 0.0:
 		clear_time = maxf(0.0, clear_time - dt)
 		guard_time = 0.0
@@ -196,7 +275,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		return
 	if exit_time > 0:
 		exit_time = maxf(0, exit_time - dt)
-		if distance < 1.29 and not other.attacking:
+		if distance < 1.29 and not other.attacking and not opening:
 			bot.stride = -.48 if absf(bot.sidestep) > .5 else -.80
 			return
 	if reaction > 0:
@@ -222,13 +301,17 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 			Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW:
 				bot.high_guard = action == Action.COVER_HIGH
 				if action == Action.BLOCK:
+					# Predict the level from the last exchange. A basic guard has no
+					# access to the opponent's intended target before commitment.
 					bot.high_guard = last_high or bot.hp.Head < bot.capacity.Head * B.CHIP_WEAK_HP
 				guard_time = B.GUARD_TIME
 				bot.guarding = true
 				blocks += 1
-				if action == Action.BLOCK:
+				defended = other.attacking
+				if action == Action.BLOCK and bot.stamina > 52. and not Program.at_ropes(bot):
 					evade_high(bot, other)
 			Action.SLIP:
+				defended = true
 				evade_high(bot, other)
 			Action.LEFT, Action.RIGHT:
 				direction = -1. if action == Action.LEFT else 1.
@@ -237,6 +320,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				circle(bot, other, distance, 0.)
 				flanks += 1
 			Action.BACK:
+				defended = other.attacking
 				evade_high(bot, other)
 				bot.stride = -0.75
 			Action.CLOSE:
@@ -249,11 +333,11 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				strike(bot, other, action)
 		return
 	# Without a matching module the chassis only manages range and stamina.
-	if distance < B.RETREAT_DISTANCE or (resting and distance < B.CHIP_REST_RANGE):
+	if distance < .89 or (resting and distance < B.CHIP_REST_RANGE):
 		bot.stride = -0.75
 	elif resting:
 		bot.stride = 0
-	elif distance > 1.025:
+	elif distance > .99:
 		advance(bot, distance)
 	elif error > 0.32:
 		bot.stride = -0.55
@@ -264,14 +348,26 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 func advance(bot: Rig, distance: float) -> void:
 	# Account for the remaining travel of the current step before closing.
 	var closing := bot.pelvis.linear_velocity.dot(bot.pelvis.global_basis.x)
-	var gap := distance - .985 - maxf(0., closing) * .23
+	var gap := distance - .944 - maxf(0., closing) * .23
 	bot.stride = clampf(gap * 3.4, .45, 1.14) if gap > .042 else 0.
+	if pursuit > .55 and gap > .08:
+		bot.stride = maxf(bot.stride, .95)
 
 
 # Choose the mechanical path independently of the chip's target. Keep a second
 # shot compact at close range and use the lead foot to bridge a long entry.
 func choose_technique(target: int, side: String, distance: float, high: bool, low: bool) -> int:
 	match target:
+		Action.RUSH:
+			return Punch.RUSH
+		Action.RETREAT:
+			return Punch.RETREAT
+		Action.HEADBUTT:
+			return Punch.HEADBUTT
+		Action.RAM:
+			return Punch.RAM
+		Action.COUNTER:
+			return Punch.STEP_JAB if side == "R" and distance > 1.02 else Punch.STRAIGHT
 		Action.JAB:
 			return Punch.STEP_JAB if distance > 1.025 else Punch.STRAIGHT
 		Action.CROSS:
@@ -300,7 +396,28 @@ func choose_technique(target: int, side: String, distance: float, high: bool, lo
 
 
 func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
+	if target in Program.RUNS or target == Action.HEADBUTT:
+		entry = target
+		entry_time = 0.
+		bot.running = true
+		bot.guarding = false
+		bot.sidestep = 0.
+		bot.stride = 1.48
+		if target in Program.RUNS:
+			bot.spend(B.RUN_COST)
+		return
+	launch(bot, other, target)
+
+
+func launch(bot: Rig, other: Rig, target: int) -> void:
 	var side := next_hand
+	if (
+		target == Action.RETREAT
+		or (target == Action.COUNTER and (last_aim_high or bot.stamina < 55.))
+	):
+		side = "R" if bot.hp.ArmR > 0 else "L"
+	if target == Action.RUSH and bot.attack_cost(side) > bot.stamina - B.OVERHEAT:
+		side = "R" if side == "L" else "L"
 	if target in [Action.JAB, Action.CROSS]:
 		side = "R" if target == Action.JAB else "L"
 		if bot.hp["Arm" + side] <= 0 or bot.stamina < bot.attack_cost(side):
@@ -313,7 +430,19 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	var low := target == Action.LEGS
 	var high := (
 		target
-		in [Action.HEAD, Action.HOOK, Action.UPPERCUT, Action.OVERHAND, Action.JAB, Action.CROSS]
+		in [
+			Action.HEAD,
+			Action.HOOK,
+			Action.UPPERCUT,
+			Action.OVERHAND,
+			Action.JAB,
+			Action.CROSS,
+			Action.COUNTER,
+			Action.RUSH,
+			Action.RETREAT,
+			Action.HEADBUTT,
+			Action.RAM
+		]
 	)
 	if target == Action.ADAPT:
 		low = other.guarding or rng.randf() < 0.12
@@ -327,6 +456,18 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 				)
 			)
 		)
+		# Once their cover drops, switch levels after a blocked punch.
+		# A free rear hand can go straight to the newly exposed visor.
+		if bot.outcome == Rig.Outcome.BLOCKED and not other.guarding:
+			low = false
+			high = not last_aim_high
+			if high and side == "L":
+				target = Action.CROSS
+	if target == Action.RUSH:
+		high = not last_aim_high and not (other.guarding and other.high_guard)
+	if target == Action.COUNTER:
+		counters += 1
+		high = not last_aim_high or other.hp.Head < other.capacity.Head * .4
 	last_aim_high = high
 	var mark: RigidBody3D = other.torso
 	if high:
@@ -338,18 +479,29 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	var kind := choose_technique(target, side, distance, high, low)
 	bot.sidestep = 0.
 	bot.stride = .85 if kind == Punch.STEP_JAB else 0.
+	if kind == Punch.RETREAT:
+		bot.stride = -1.08
+	elif kind == Punch.RUSH or Punch.uses_head(kind):
+		bot.stride = 1.
+	defended = false
 	bot.begin_attack(high, low, side, mark, kind)
 	previous_technique = kind
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1
 	combinations += 1
-	exiting = combinations >= 3 or bot.stamina < bot.attack_cost(next_hand) or low
+	exiting = (
+		combinations >= 3
+		or bot.stamina < bot.attack_cost(next_hand)
+		or low
+		or Punch.uses_head(kind)
+		or kind == Punch.RETREAT
+	)
 	if not exiting:
 		exiting = rng.randf() < (.14 if combinations == 1 else .66)
 	if exiting:
 		combinations = 0
 		exit_time = rng.randf_range(.34, .62)
-		wait_time = rng.randf_range(1.48, 1.92)
+		wait_time = rng.randf_range(1.27, 1.61)
 		orbit_time = 0.
 		orbit_delay = 0.
 	else:

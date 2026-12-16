@@ -28,7 +28,8 @@ enum Sensor {
 	MISSED,
 	MY_HEAD,
 	MY_TORSO,
-	INSIDE
+	INSIDE,
+	CHARGING
 }
 enum Action {
 	ADAPT,
@@ -49,7 +50,12 @@ enum Action {
 	COVER_LOW,
 	LEFT,
 	RIGHT,
-	SLIP
+	SLIP,
+	RUSH,
+	RETREAT,
+	HEADBUTT,
+	RAM,
+	COUNTER
 }
 enum Link { SINGLE, ALL, ANY, UNLESS }
 const ATTACKS := [
@@ -62,8 +68,15 @@ const ATTACKS := [
 	Action.OVERHAND,
 	Action.JAB,
 	Action.CROSS,
-	Action.RIBS
+	Action.RIBS,
+	Action.RUSH,
+	Action.RETREAT,
+	Action.HEADBUTT,
+	Action.RAM,
+	Action.COUNTER
 ]
+const DEFENSE := [Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW, Action.BACK, Action.SLIP]
+const RUNS := [Action.RUSH, Action.RAM]
 const PERCENT := [
 	Sensor.TIRED, Sensor.HEAD, Sensor.TORSO, Sensor.FOE_TIRED, Sensor.MY_HEAD, Sensor.MY_TORSO
 ]
@@ -91,7 +104,8 @@ const SENSORS := [
 	"Я промахнулся",
 	"Моя голова",
 	"Мой корпус",
-	"Вплотную"
+	"Вплотную",
+	"Враг разгоняется"
 ]
 const ACTIONS := [
 	"Выбрать цель",
@@ -112,18 +126,25 @@ const ACTIONS := [
 	"Низкий блок",
 	"Обход слева",
 	"Обход справа",
-	"Уклон"
+	"Уклон",
+	"Удар с разбега",
+	"Прямой на отходе",
+	"Удар головой",
+	"Таран с разбега",
+	"Ответный удар"
 ]
-const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6]
-const ACTION_MHZ := [18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13]
+const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6, 8]
+const ACTION_MHZ := [
+	18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13, 16, 11, 13, 18, 14
+]
 const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
 const DESCRIPTIONS := [
 	"Ставит блок, бережёт энергию и бьёт по ногам под защитой.",
-	"Сближается и давит на корпус. Целится в голову уставшего соперника.",
-	"Встречает удар блоком и атакует голову на возврате руки.",
-	"Бьёт в корпус. При повреждении головы соперника переносит удары выше.",
-	"Отступает на замахе, ловит соперника на возврате и бережёт руки.",
-	"Бьёт по ногам, пока соперник не устанет. Затем атакует голову."
+	"Начинает с разбега. Давит на корпус и перехватывает атаки блоком.",
+	"Защищается и отвечает в момент возврата руки. На сближении встречает прямым.",
+	"Идёт на таран. Вблизи бьёт головой, на средней дистанции атакует корпус.",
+	"Встречает соперника длинным прямым на отходе и меняет угол атаки.",
+	"Чередует атаки по ногам с ударами в голову и корпус."
 ]
 const PAGE_SIZE := 6
 const SIZE := 18
@@ -176,46 +197,48 @@ func _init(preset := 0) -> void:
 			slots = [
 				rule(Sensor.RETURNING, Action.HEAD, 95),
 				rule(Sensor.FOE_TIRED, Action.HEAD, 90),
-				rule(Sensor.GUARD, Action.LEGS, 75),
+				rule(Sensor.ATTACK, Action.BLOCK, 72, true, Link.SINGLE, Sensor.ALWAYS, 40, 22),
 				rule(Sensor.NEAR, Action.BODY, 55),
-				rule(Sensor.FAR, Action.CLOSE, 30),
-				rule(Sensor.ATTACK, Action.BLOCK, 65, false)
+				rule(Sensor.FAR, Action.RUSH, 65, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
+				rule(Sensor.GUARD, Action.LEGS, 75, false)
 			]
 		2:
 			slots = [
 				rule(Sensor.ATTACK, Action.BLOCK, 98),
-				rule(Sensor.RETURNING, Action.HEAD, 90),
-				rule(Sensor.TIRED, Action.REST, 80),
-				rule(Sensor.TORSO, Action.BODY, 70),
+				rule(
+					Sensor.RETURNING, Action.COUNTER, 96, true, Link.SINGLE, Sensor.ALWAYS, 40, 17
+				),
+				rule(Sensor.TIRED, Action.REST, 80, false, Link.SINGLE, Sensor.ALWAYS, 32),
+				rule(Sensor.INSIDE, Action.RETREAT, 58, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
 				rule(Sensor.NEAR, Action.ADAPT, 25),
-				rule(Sensor.ARM, Action.BACK, 85, false)
+				rule(Sensor.LOW, Action.COVER_LOW, 100, true, Link.SINGLE, Sensor.ALWAYS, 40, 31)
 			]
 		3:
 			slots = [
-				rule(Sensor.HEAD, Action.HEAD, 98),
-				rule(Sensor.TORSO, Action.BODY, 95),
-				rule(Sensor.ATTACK, Action.BLOCK, 80),
+				rule(Sensor.INSIDE, Action.HEADBUTT, 86, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
+				rule(Sensor.RETURNING, Action.HEAD, 88, true, Link.SINGLE, Sensor.ALWAYS, 40, 20),
+				rule(Sensor.HIGH, Action.COVER_HIGH, 89),
 				rule(Sensor.NEAR, Action.BODY, 70),
-				rule(Sensor.FAR, Action.CLOSE, 60),
-				rule(Sensor.TIRED, Action.REST, 90, false)
+				rule(Sensor.FAR, Action.RAM, 60, true, Link.UNLESS, Sensor.CHARGING, 40, 50),
+				rule(Sensor.LOW, Action.COVER_LOW, 89, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		4:
 			slots = [
-				rule(Sensor.ATTACK, Action.BACK, 95),
-				rule(Sensor.RETURNING, Action.HEAD, 90),
-				rule(Sensor.TIRED, Action.REST, 85),
-				rule(Sensor.ARM, Action.BLOCK, 20),
+				rule(Sensor.NEAR, Action.RETREAT, 68, true, Link.SINGLE, Sensor.ALWAYS, 40, 23),
+				rule(Sensor.RETURNING, Action.COUNTER, 90),
+				rule(Sensor.TIRED, Action.REST, 85, true, Link.SINGLE, Sensor.ALWAYS, 32),
+				rule(Sensor.ATTACK, Action.BLOCK, 93),
 				rule(Sensor.NEAR, Action.ADAPT, 40),
-				rule(Sensor.TORSO, Action.BODY, 70, false)
+				rule(Sensor.CHARGING, Action.RIGHT, 96, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		5:
 			slots = [
 				rule(Sensor.ATTACK, Action.BLOCK, 90),
 				rule(Sensor.FOE_TIRED, Action.HEAD, 85),
 				rule(Sensor.TIRED, Action.REST, 80),
-				rule(Sensor.NEAR, Action.LEGS, 70),
-				rule(Sensor.FAR, Action.CLOSE, 40),
-				rule(Sensor.RETURNING, Action.BODY, 75, false)
+				rule(Sensor.NEAR, Action.LEGS, 70, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
+				rule(Sensor.NEAR, Action.BODY, 40),
+				rule(Sensor.LOW, Action.COVER_LOW, 95, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		_:
 			slots = [
@@ -298,6 +321,8 @@ func matches(sensor: Sensor, bot: Rig, foe: Rig, distance: float, threshold := 4
 			return true
 		Sensor.NEAR:
 			return distance <= B.ATTACK_DISTANCE
+		Sensor.CHARGING:
+			return foe.running
 		Sensor.INSIDE:
 			return distance < .99
 		Sensor.FAR:
@@ -312,7 +337,7 @@ func matches(sensor: Sensor, bot: Rig, foe: Rig, distance: float, threshold := 4
 				and (sensor == Sensor.GUARD or foe.high_guard == (sensor == Sensor.HIGH_GUARD))
 			)
 		Sensor.RETURNING:
-			return foe.attacking and foe.release_time >= 0
+			return foe.counter_window > 0. or (foe.attacking and foe.release_time >= 0)
 		Sensor.TIRED:
 			return bot.stamina < threshold
 		Sensor.FOE_TIRED:
@@ -358,7 +383,36 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 		if not triggered(slot, bot, foe, distance):
 			continue
 		if slot.action in ATTACKS:
-			if not can_strike or distance > B.ATTACK_DISTANCE or distance < B.RETREAT_DISTANCE:
+			if not can_strike:
+				continue
+			if slot.action in RUNS:
+				if distance < B.RUN_START or distance > B.RUN_RANGE:
+					continue
+				var cost := B.HEAD_COST
+				if slot.action == Action.RUSH:
+					cost = minf(
+						bot.attack_cost("R") if bot.hp.ArmR > 0 else INF,
+						bot.attack_cost("L") if bot.hp.ArmL > 0 else INF
+					)
+				if bot.stamina < cost + B.RUN_COST + B.OVERHEAT:
+					continue
+			elif slot.action == Action.HEADBUTT:
+				if (
+					distance > B.HEAD_RANGE
+					or distance < .55
+					or bot.stamina < B.HEAD_COST + B.OVERHEAT
+				):
+					continue
+			elif distance > B.ATTACK_DISTANCE or distance < B.RETREAT_DISTANCE:
+				continue
+			if (
+				slot.action in [Action.RAM, Action.HEADBUTT]
+				and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO
+			):
+				continue
+			if slot.action == Action.RETREAT and (distance > B.WITHDRAW_RANGE or at_ropes(bot)):
+				continue
+			if slot.action == Action.COUNTER and not matches(Sensor.RETURNING, bot, foe, distance):
 				continue
 			if slot.action in [Action.JAB, Action.CROSS]:
 				var side := "R" if slot.action == Action.JAB else "L"

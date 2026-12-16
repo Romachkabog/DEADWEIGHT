@@ -44,12 +44,12 @@ func momentum(body: RigidBody3D) -> Vector3:
 
 
 func verify_drive(hit: Hit, bot: Rig, foe: Rig) -> void:
-	var arm := momentum(hit.glove)
+	var arm := momentum(hit.source)
 	var target := momentum(hit.receiver)
 	var other_hp := foe.hp.duplicate()
 	hit.resolve(bot, foe)
 	var boost := momentum(hit.receiver) - target
-	var recoil := momentum(hit.glove) - arm
+	var recoil := momentum(hit.source) - arm
 	check(
 		boost.distance_to(hit.drive) < .001 and (boost + recoil).length() < .001, "Unequal recoil"
 	)

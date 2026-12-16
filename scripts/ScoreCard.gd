@@ -1,6 +1,8 @@
 extends "res://scripts/TacticsPanel.gd"
 
 var lines: Array = []
+var panel := Panel.new()
+var legend: Label
 var teams: Array[Label] = []
 
 
@@ -8,7 +10,6 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	position = Vector2(260, 147)
 	size = Vector2(580, 250)
-	var panel := Panel.new()
 	panel.add_theme_stylebox_override("panel", box(Color("#0c1926f5"), Color("#3a5368"), 9))
 	place(panel, Rect2(0, 0, 580, 250))
 	label("СУДЕЙСКАЯ КАРТОЧКА", Rect2(20, 8, 300, 30), 15, MINT)
@@ -17,14 +18,14 @@ func _ready() -> void:
 		team.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		teams.append(team)
 	var columns := ["Раунд", "Попадания", "Чистый урон", "Нокдауны", "Очки"]
-	for i in B.ROUNDS + 2:
+	for i in B.MAX_ROUNDS + 2:
 		var cells := []
 		for j in columns.size():
-			var cell := label(columns[j], Rect2(10 + j * 112, 41 + i * 35, 111, 30), 14, MUTED)
+			var cell := label(columns[j], Rect2(10 + j * 112, 41 + i * 32, 111, 30), 14, MUTED)
 			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cells.append(cell)
 		lines.append(cells)
-	label(
+	legend = label(
 		"Левый / правый   ·   Нокдауны показывают, сколько раз боец сбил соперника.",
 		Rect2(18, 213, 544, 25),
 		12,
@@ -37,9 +38,18 @@ func display(records: Array, names: Array) -> void:
 	for i in 2:
 		teams[i].text = names[i].to_upper()
 	var totals := [[0, 0], [0, 0], [0, 0], [0, 0]]
-	for i in B.ROUNDS + 1:
+	var played := records.size()
+	var height := 145 + played * 32
+	position.y = minf(147., 590. - height)
+	size.y = height
+	panel.size = size
+	legend.position.y = height - 37
+	for i in lines.size():
+		for cell in lines[i]:
+			cell.visible = i <= played + 1
+	for i in played + 1:
 		var line: Array = lines[i + 1]
-		var total := i == B.ROUNDS
+		var total := i == played
 		var color := MINT if total else TEXT
 		line[0].text = "Итого" if total else str(i + 1)
 		for cell in line:
@@ -48,8 +58,6 @@ func display(records: Array, names: Array) -> void:
 			var cell: Label = line[metric + 1]
 			if total:
 				cell.text = "%d / %d" % totals[metric]
-			elif i >= records.size():
-				cell.text = "—"
 			else:
 				var entry: Dictionary = records[i]
 				var values: Array = [
