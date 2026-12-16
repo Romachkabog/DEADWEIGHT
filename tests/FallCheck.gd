@@ -4,6 +4,7 @@ const Rig = preload("res://scripts/ActiveRig.gd")
 const B = preload("res://scripts/BalanceConfig.gd")
 var ring
 var failed := false
+var internal_contacts := 0
 
 
 func _initialize() -> void:
@@ -33,6 +34,10 @@ func fall(profile: int, speed: float, broken: StringName = &"") -> void:
 	else:
 		bot.apply_damage(broken, bot.hp[broken])
 	bot.torso.apply_central_impulse(Vector3.RIGHT * bot.total_mass * speed)
+	for part in bot.bodies:
+		check(part.collision_mask & part.collision_layer != 0, "Own layer missing on fall")
+	# The forearms already report contacts for glove hits, so this measurement
+	# does not change the collision settings or the solver.
 	var min_chest := INF
 	var travel := 0.
 	var rose := false
@@ -41,6 +46,14 @@ func fall(profile: int, speed: float, broken: StringName = &"") -> void:
 		await physics_frame
 		if bot.upright():
 			break
+		for side in ["L", "R"]:
+			var fore: RigidBody3D = bot.get_node("Fore" + side)
+			var state := PhysicsServer3D.body_get_direct_state(fore.get_rid())
+			for i in state.get_contact_count():
+				var other := state.get_contact_collider_object(i)
+				if other is RigidBody3D and other in bot.bodies:
+					check(other.name != "Arm" + side, "Elbow collided with its own hinge")
+					internal_contacts += 1
 		if bot.phase == Rig.Phase.RISING:
 			rose = true
 			continue
@@ -60,6 +73,8 @@ func fall(profile: int, speed: float, broken: StringName = &"") -> void:
 	)
 	check(min_chest < .55 and travel > .10, label + " stuck in a squat")
 	if broken == &"":
+		for part in bot.bodies:
+			check(part.collision_mask & part.collision_layer == 0, "Own layer left on in stance")
 		check(rose and bot.upright() and bot.balanced, label + " did not recover")
 		for foot in [bot.forward_foot, bot.rear_foot]:
 			check(
@@ -89,4 +104,6 @@ func run() -> void:
 	await fall(0, 1.6)
 	await fall(4, 0., &"Head")
 	await fall(2, 0., &"Torso")
+	print("Internal forearm contact points across ticks: ", internal_contacts)
+	check(internal_contacts > 0, "No physical self-contacts during falls")
 	quit(1 if failed else 0)

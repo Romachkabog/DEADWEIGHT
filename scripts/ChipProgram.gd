@@ -4,21 +4,94 @@ extends RefCounted
 const B = preload("res://scripts/BalanceConfig.gd")
 const Rig = preload("res://scripts/ActiveRig.gd")
 
-enum Sensor { ALWAYS, NEAR, FAR, ATTACK, GUARD, RETURNING, TIRED, HEAD, TORSO, FOE_TIRED, ARM }
-enum Action { ADAPT, HEAD, BODY, LEGS, BLOCK, BACK, CLOSE, REST }
-
+# IDs already in garage saves stay in their original order.
+enum Sensor {
+	ALWAYS,
+	NEAR,
+	FAR,
+	ATTACK,
+	GUARD,
+	RETURNING,
+	TIRED,
+	HEAD,
+	TORSO,
+	FOE_TIRED,
+	ARM,
+	HIGH,
+	LOW,
+	HIGH_GUARD,
+	LOW_GUARD,
+	ROPES,
+	CORNERED,
+	LANDED,
+	BLOCKED,
+	MISSED,
+	MY_HEAD,
+	MY_TORSO,
+	INSIDE
+}
+enum Action {
+	ADAPT,
+	HEAD,
+	BODY,
+	LEGS,
+	BLOCK,
+	BACK,
+	CLOSE,
+	REST,
+	HOOK,
+	UPPERCUT,
+	OVERHAND,
+	JAB,
+	CROSS,
+	RIBS,
+	COVER_HIGH,
+	COVER_LOW,
+	LEFT,
+	RIGHT,
+	SLIP
+}
+enum Link { SINGLE, ALL, ANY, UNLESS }
+const ATTACKS := [
+	Action.ADAPT,
+	Action.HEAD,
+	Action.BODY,
+	Action.LEGS,
+	Action.HOOK,
+	Action.UPPERCUT,
+	Action.OVERHAND,
+	Action.JAB,
+	Action.CROSS,
+	Action.RIBS
+]
+const PERCENT := [
+	Sensor.TIRED, Sensor.HEAD, Sensor.TORSO, Sensor.FOE_TIRED, Sensor.MY_HEAD, Sensor.MY_TORSO
+]
+const LINKS := ["Одно условие", "И", "ИЛИ", "И НЕ"]
 const SENSORS := [
 	"Всегда",
 	"В зоне удара",
-	"Соперник далеко",
-	"Соперник атакует",
-	"Соперник в блоке",
-	"Возврат после удара",
-	"Стамина ниже 40%",
-	"Голова врага < 40%",
-	"Корпус врага < 40%",
-	"Враг устал",
-	"Своя рука изношена"
+	"Враг далеко",
+	"Враг атакует",
+	"Враг в блоке",
+	"Враг убирает руку",
+	"Моя стамина",
+	"Голова врага",
+	"Корпус врага",
+	"Стамина врага",
+	"Рука ниже 50%",
+	"Атака в голову",
+	"Атака ниже головы",
+	"Блок сверху",
+	"Блок снизу",
+	"Я у канатов",
+	"Враг у канатов",
+	"Я попал",
+	"Я попал в блок",
+	"Я промахнулся",
+	"Моя голова",
+	"Мой корпус",
+	"Вплотную"
 ]
 const ACTIONS := [
 	"Выбрать цель",
@@ -28,10 +101,21 @@ const ACTIONS := [
 	"Блок",
 	"Шаг назад",
 	"Сблизиться",
-	"Восстановиться"
+	"Восстановиться",
+	"Хук в голову",
+	"Апперкот в голову",
+	"Оверхенд",
+	"Джеб правой",
+	"Кросс левой",
+	"Апперкот в корпус",
+	"Высокий блок",
+	"Низкий блок",
+	"Обход слева",
+	"Обход справа",
+	"Уклон"
 ]
-const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7]
-const ACTION_MHZ := [18, 10, 8, 14, 9, 7, 6, 5]
+const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6]
+const ACTION_MHZ := [18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13]
 const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
 const DESCRIPTIONS := [
 	"Ставит блок, бережёт энергию и бьёт по ногам под защитой.",
@@ -41,15 +125,49 @@ const DESCRIPTIONS := [
 	"Отступает на замахе, ловит соперника на возврате и бережёт руки.",
 	"Бьёт по ногам, пока соперник не устанет. Затем атакует голову."
 ]
-const SIZE := 6
+const PAGE_SIZE := 6
+const SIZE := 18
 const MIN_ACTIVE := 4
 const FILE := "user://deadweight_chips_v1.json"
 
 var slots: Array = []
 
 
-static func rule(sensor: Sensor, action: Action, priority: int, enabled := true) -> Dictionary:
-	return {"sensor": sensor, "action": action, "priority": priority, "enabled": enabled}
+static func rule(
+	sensor: Sensor,
+	action: Action,
+	priority: int,
+	enabled := true,
+	link := Link.SINGLE,
+	secondary := Sensor.ALWAYS,
+	threshold := 40,
+	cooldown := 0
+) -> Dictionary:
+	return {
+		"sensor": sensor,
+		"action": action,
+		"priority": priority,
+		"enabled": enabled,
+		"link": link,
+		"secondary": secondary,
+		"threshold": threshold,
+		"cooldown": cooldown
+	}
+
+
+static func condition_name(sensor: int, threshold: int) -> String:
+	return SENSORS[sensor] + (" < %d%%" % threshold if sensor in PERCENT else "")
+
+
+static func describe(slot: Dictionary) -> String:
+	var title := condition_name(slot.sensor, slot.threshold)
+	if slot.link == Link.UNLESS and slot.secondary in PERCENT:
+		title += " И %s ≥ %d%%" % [SENSORS[slot.secondary].to_lower(), slot.threshold]
+	elif slot.link != Link.SINGLE:
+		title += (
+			" %s %s" % [LINKS[slot.link], condition_name(slot.secondary, slot.threshold).to_lower()]
+		)
+	return title + " → " + ACTIONS[slot.action]
 
 
 func _init(preset := 0) -> void:
@@ -108,6 +226,23 @@ func _init(preset := 0) -> void:
 				rule(Sensor.NEAR, Action.ADAPT, 35),
 				rule(Sensor.FAR, Action.CLOSE, 20, false)
 			]
+	# Optional examples for reactions and chains. They have no effect until enabled.
+	slots.append_array(
+		[
+			rule(Sensor.HIGH, Action.SLIP, 98, false, Link.UNLESS, Sensor.TIRED, 30, 16),
+			rule(Sensor.LOW, Action.COVER_LOW, 92, false),
+			rule(Sensor.ROPES, Action.LEFT, 85, false, Link.UNLESS, Sensor.ATTACK, 40, 20),
+			rule(Sensor.HIGH_GUARD, Action.RIBS, 81, false),
+			rule(Sensor.LOW_GUARD, Action.OVERHAND, 82, false),
+			rule(Sensor.MY_HEAD, Action.COVER_HIGH, 88, false, Link.ALL, Sensor.ATTACK, 30),
+			rule(Sensor.LANDED, Action.CROSS, 73, false, Link.UNLESS, Sensor.TIRED, 35, 18),
+			rule(Sensor.BLOCKED, Action.BODY, 75, false, Link.ALL, Sensor.NEAR),
+			rule(Sensor.MISSED, Action.RIGHT, 72, false, Link.SINGLE, Sensor.ALWAYS, 40, 25),
+			rule(Sensor.INSIDE, Action.HOOK, 62, false, Link.UNLESS, Sensor.GUARD),
+			rule(Sensor.RETURNING, Action.UPPERCUT, 79, false, Link.ALL, Sensor.NEAR),
+			rule(Sensor.FOE_TIRED, Action.JAB, 52, false, Link.ANY, Sensor.CORNERED, 25)
+		]
+	)
 
 
 func copy() -> ChipProgram:
@@ -132,7 +267,12 @@ func active_count() -> int:
 
 func cost(index: int) -> int:
 	var slot: Dictionary = slots[index]
-	return SENSOR_MHZ[slot.sensor] + ACTION_MHZ[slot.action]
+	var sensors: int = SENSOR_MHZ[slot.sensor]
+	if slot.link != Link.SINGLE:
+		sensors += SENSOR_MHZ[slot.secondary] + 1
+	# A deliberately rate-limited output needs fewer CPU cycles. Always pay for sensors.
+	var duty := 1. - .4 * minf(slot.cooldown / 30., 1.)
+	return sensors + ceili(ACTION_MHZ[slot.action] * duty)
 
 
 func load_mhz() -> int:
@@ -147,50 +287,96 @@ func delay(clock := B.CPU_CLOCK_MHZ) -> float:
 	return maxi(0, load_mhz() - clock) * B.THROTTLE_PER_MHZ
 
 
-func matches(sensor: Sensor, bot: Rig, foe: Rig, distance: float) -> bool:
+static func at_ropes(bot: Rig) -> bool:
+	var pos := bot.pelvis.global_position
+	return absf(pos.x) > B.RING_HALF_SIZE.x - .38 or absf(pos.z) > B.RING_HALF_SIZE.y - .38
+
+
+func matches(sensor: Sensor, bot: Rig, foe: Rig, distance: float, threshold := 40) -> bool:
 	match sensor:
 		Sensor.ALWAYS:
 			return true
 		Sensor.NEAR:
 			return distance <= B.ATTACK_DISTANCE
+		Sensor.INSIDE:
+			return distance < .99
 		Sensor.FAR:
 			return distance > B.ATTACK_DISTANCE
-		Sensor.ATTACK:
-			return foe.attacking and foe.release_time < 0 and distance < B.CHIP_THREAT_RANGE
-		Sensor.GUARD:
-			return foe.guarding
+		Sensor.ATTACK, Sensor.HIGH, Sensor.LOW:
+			if not foe.attacking or foe.release_time >= 0 or distance >= B.CHIP_THREAT_RANGE:
+				return false
+			return sensor == Sensor.ATTACK or foe.high_target == (sensor == Sensor.HIGH)
+		Sensor.GUARD, Sensor.HIGH_GUARD, Sensor.LOW_GUARD:
+			return (
+				foe.guarding
+				and (sensor == Sensor.GUARD or foe.high_guard == (sensor == Sensor.HIGH_GUARD))
+			)
 		Sensor.RETURNING:
 			return foe.attacking and foe.release_time >= 0
 		Sensor.TIRED:
-			return bot.stamina < B.CHIP_FATIGUE
-		Sensor.HEAD:
-			return foe.hp.Head < foe.capacity.Head * B.CHIP_WEAK_HP
-		Sensor.TORSO:
-			return foe.hp.Torso < foe.capacity.Torso * B.CHIP_WEAK_HP
+			return bot.stamina < threshold
 		Sensor.FOE_TIRED:
-			return foe.stamina < B.CHIP_FATIGUE
+			return foe.stamina < threshold
+		Sensor.HEAD, Sensor.TORSO, Sensor.MY_HEAD, Sensor.MY_TORSO:
+			var robot := bot if sensor in [Sensor.MY_HEAD, Sensor.MY_TORSO] else foe
+			var zone := &"Head" if sensor in [Sensor.HEAD, Sensor.MY_HEAD] else &"Torso"
+			return robot.hp[zone] * 100 < robot.capacity[zone] * threshold
 		Sensor.ARM:
 			return bot.hp.ArmL * 2 < bot.capacity.ArmL or bot.hp.ArmR * 2 < bot.capacity.ArmR
+		Sensor.ROPES:
+			return at_ropes(bot)
+		Sensor.CORNERED:
+			return at_ropes(foe)
+		Sensor.LANDED:
+			return bot.outcome == Rig.Outcome.LANDED
+		Sensor.BLOCKED:
+			return bot.outcome == Rig.Outcome.BLOCKED
+		Sensor.MISSED:
+			return bot.outcome == Rig.Outcome.MISSED
 	return false
 
 
-func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool) -> int:
+func triggered(slot: Dictionary, bot: Rig, foe: Rig, distance: float) -> bool:
+	var first := matches(slot.sensor, bot, foe, distance, slot.threshold)
+	if slot.link == Link.SINGLE:
+		return first
+	if slot.link == Link.ANY:
+		return first or matches(slot.secondary, bot, foe, distance, slot.threshold)
+	return (
+		first
+		and matches(slot.secondary, bot, foe, distance, slot.threshold) == (slot.link == Link.ALL)
+	)
+
+
+func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array = []) -> int:
 	var picked := -1
 	var best := -1
 	for i in slots.size():
 		var slot: Dictionary = slots[i]
-		if (
-			not slot.enabled
-			or slot.priority <= best
-			or not matches(slot.sensor, bot, foe, distance)
-		):
+		if not slot.enabled or slot.priority <= best or (not timers.is_empty() and timers[i] > 0.):
 			continue
-		match slot.action:
-			Action.ADAPT, Action.HEAD, Action.BODY, Action.LEGS:
-				if not can_strike or distance > B.ATTACK_DISTANCE or distance < B.RETREAT_DISTANCE:
+		if not triggered(slot, bot, foe, distance):
+			continue
+		if slot.action in ATTACKS:
+			if not can_strike or distance > B.ATTACK_DISTANCE or distance < B.RETREAT_DISTANCE:
+				continue
+			if slot.action in [Action.JAB, Action.CROSS]:
+				var side := "R" if slot.action == Action.JAB else "L"
+				if bot.hp["Arm" + side] <= 0 or bot.stamina < bot.attack_cost(side):
 					continue
-			Action.BLOCK:
+		match slot.action:
+			Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW:
 				if not bot.can_guard() or distance > B.CHIP_THREAT_RANGE:
+					continue
+			Action.SLIP:
+				if (
+					not bot.can_evade()
+					or not matches(Sensor.HIGH, bot, foe, distance)
+					or foe.extension > .64
+				):
+					continue
+			Action.LEFT, Action.RIGHT:
+				if distance > B.CHIP_BACKSTEP_RANGE:
 					continue
 			Action.BACK:
 				if distance >= B.CHIP_BACKSTEP_RANGE:
@@ -213,10 +399,10 @@ static func valid_index(value: Variant, size: int) -> bool:
 
 
 static func decode(rows: Variant) -> ChipProgram:
-	if not rows is Array or rows.size() != SIZE:
+	if not rows is Array or rows.size() not in [PAGE_SIZE, SIZE]:
 		return null
 	var program := new()
-	for i in SIZE:
+	for i in rows.size():
 		var row: Variant = rows[i]
 		if not row is Dictionary or not row.get("enabled") is bool:
 			return null
@@ -227,5 +413,22 @@ static func decode(rows: Variant) -> ChipProgram:
 			return null
 		if not valid_index(row.get("priority"), 101) or row.priority < 1:
 			return null
-		program.slots[i] = rule(int(row.sensor), int(row.action), int(row.priority), row.enabled)
+		if (
+			not valid_index(row.get("link", 0), LINKS.size())
+			or not valid_index(row.get("secondary", 0), SENSORS.size())
+			or not valid_index(row.get("threshold", 40), 96)
+			or row.get("threshold", 40) < 5
+			or not valid_index(row.get("cooldown", 0), 51)
+		):
+			return null
+		program.slots[i] = rule(
+			int(row.sensor),
+			int(row.action),
+			int(row.priority),
+			row.enabled,
+			int(row.get("link", 0)),
+			int(row.get("secondary", 0)),
+			int(row.get("threshold", 40)),
+			int(row.get("cooldown", 0))
+		)
 	return program if program.active_count() >= MIN_ACTIVE else null

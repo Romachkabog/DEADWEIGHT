@@ -45,6 +45,7 @@ var build_buttons: Array[Button] = []
 var focus := Vector3.ZERO
 var zoom := 1.0
 var view_angle := 0.0
+var kick_direction := 0.
 
 
 func _ready() -> void:
@@ -266,11 +267,14 @@ func resolve_impacts() -> void:
 		var other := bots[1 - i]
 		hit.resolve(bots[i], other)
 		show_hit(hit)
-		judge.record_hit(i, hit.damage)
-		landed[i] += 1
+		kick_direction = hit.drive.normalized().dot(camera.global_basis.x)
+		if not hit.blocked:
+			judge.record_hit(i, hit.damage)
+			landed[i] += 1
 		last_time = 1.2
 		last_hit = (
-			"%s  ·  %s  −%d" % [names[i], "Блок" if hit.blocked else ZONES[hit.zone], hit.damage]
+			"%s  ·  %s  −%d"
+			% [names[i], "Блок  ·  0 очков" if hit.blocked else ZONES[hit.zone], hit.damage]
 		)
 		if hit.zone != &"Torso" and other.hp[hit.zone] == 0:
 			last_hit = "%s  ·  Отрыв  ·  %s" % [names[1 - i], ZONES[hit.zone]]
@@ -550,9 +554,8 @@ func update_panel(i: int) -> void:
 	if not bot.upright():
 		board.state.text = "Подъём" if bot.phase == Rig.Phase.RISING else "На настиле"
 	elif bot.attacking and not bot.overheated:
-		board.state.text = (
-			("Удар левой" if bot.hand == "L" else "Удар правой") + "   %d%%" % bot.stamina
-		)
+		var title := Rig.Punch.title(bot.technique, bot.hand, bot.low_target)
+		board.state.text = "%s   %d%%" % [title, bot.stamina]
 	scores[i].text = str(judge.score[i])
 	build_buttons[i].disabled = not setup_allowed()
 
@@ -582,7 +585,9 @@ func update_board() -> void:
 			callout.text = "До гонга   %d" % ceili(judge.intro)
 		Phase.FIGHT:
 			callout.text = last_hit if last_time > 0 else "Бой"
-			if last_time <= 0 and landed[0] + landed[1] > 0:
+			if last_time > 0:
+				result.text = "Импульс   %.1f Н·с" % impulse
+			elif landed[0] + landed[1] > 0:
 				result.text = "Попадания   %d  /  %d" % landed
 		Phase.RETURNING:
 			callout.text = "Гонг  ·  Раунд %d завершён" % judge.round_number
@@ -637,3 +642,8 @@ func _process(dt: float) -> void:
 		view_angle = rotate_toward(view_angle, 0, dt * 0.84)
 	camera.position = target + Vector3(-0.74, 1.16, 5.07).rotated(Vector3.UP, view_angle) * zoom
 	camera.look_at(target)
+	# A single damped camera kick tied to contact, independent of simulation speed.
+	var age := .45 - flash
+	var kick := smoothstep(9., 53., impulse) * (1. - smoothstep(.015, .18, age))
+	camera.h_offset = kick * .046 * kick_direction * cos(32. * age)
+	camera.v_offset = kick * .028 * sin(36. * age)

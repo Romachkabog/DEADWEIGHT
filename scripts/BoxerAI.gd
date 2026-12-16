@@ -5,12 +5,14 @@ const B = preload("res://scripts/BalanceConfig.gd")
 
 const Program = preload("res://scripts/ChipProgram.gd")
 const Action = Program.Action
+const Punch = Rig.Punch
 
 var program: Program
 var throttle := 0.0
 var active_slot := -1
 var displayed_for := 0.0
-var activations := [0, 0, 0, 0, 0, 0]
+var activations := []
+var timers := []
 var rng := RandomNumberGenerator.new()
 var wait_time := 0.0
 var guard_time := 0.0
@@ -28,9 +30,15 @@ var combinations := 0
 var flanks := 0
 var last_high := true
 var last_aim_high := false
+var previous_technique := -1
+var exiting := false
 
 
 func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_MHZ) -> void:
+	activations.resize(Program.SIZE)
+	activations.fill(0)
+	timers.resize(Program.SIZE)
+	timers.fill(0.)
 	program = configuration.copy() if configuration else Program.new()
 	throttle = program.delay(clock)
 	reaction = throttle
@@ -75,13 +83,13 @@ func circle(bot: Rig, other: Rig, distance: float, dt: float) -> void:
 			direction *= -1
 		elif rng.randf() < .4:
 			direction *= -1
-		orbit_time = rng.randf_range(.66, 1.22)
-		orbit_delay = orbit_time + rng.randf_range(.69, 1.83)
+		orbit_time = rng.randf_range(.86, 1.45)
+		orbit_delay = orbit_time + rng.randf_range(.36, 1.16)
 		flanks += 1
 	elif orbit_time > 0 and near_edge and at.dot(tangent) * direction > .28:
 		orbit_time = 0.
 		direction *= -1
-	var pace := 1.26 if other.attacking or other.guarding else 1.02
+	var pace := 1.34 if other.attacking or other.guarding else 1.12
 	bot.sidestep = direction * pace if orbit_time > 0 else 0.
 	if absf(at.x) > border.x or absf(at.z) > border.y:
 		bot.sidestep = clampf(-at.dot(tangent) * 1.4, -1.2, 1.2)
@@ -106,6 +114,9 @@ func evade_high(bot: Rig, other: Rig) -> void:
 
 
 func decide(bot: Rig, other: Rig, dt: float) -> void:
+	for i in timers.size():
+		if timers[i] > 0.:
+			timers[i] = maxf(0., timers[i] - dt)
 	# Both rigs face local +X. Track the rival's pelvis on the canvas.
 	var delta := (
 		bot.global_basis.inverse() * (other.pelvis.global_position - bot.pelvis.global_position)
@@ -135,8 +146,18 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	reaction -= dt
 	if other.airborne > 0.085:
 		bot.release_guard = 0.16
-	if bot.attacking or not bot.upright():
+	if not bot.upright():
 		stop(bot)
+		return
+	if bot.attacking:
+		# Commit to the line on entry. Only step off it once the glove is returning.
+		bot.stride = 0.
+		bot.sidestep = 0.
+		if bot.release_time < 0:
+			if bot.technique == Punch.STEP_JAB and distance > .96 and error < .22:
+				bot.stride = .85
+		elif exiting and bot.strike_time - bot.release_time > .14 and not bot.low_target:
+			circle(bot, other, distance, dt)
 		return
 	# Replant and face the opponent before chasing past their shoulder.
 	if error > .49 and distance > .84:
@@ -164,14 +185,19 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		bot.stride = 0
 		bot.sidestep = 0
 		return
+	if bot.stagger > .12 and bot.shock > .20 and not bot.guarding:
+		# Catch a heavy, clean blow on a retreating step.
+		bot.stride = -.84
+		bot.sidestep *= .42
+		return
 	if bot.guarding:
 		bot.stride = 0
-		bot.sidestep *= .66
+		bot.sidestep *= .70
 		return
 	if exit_time > 0:
 		exit_time = maxf(0, exit_time - dt)
 		if distance < 1.29 and not other.attacking:
-			bot.stride = -0.76
+			bot.stride = -.48 if absf(bot.sidestep) > .5 else -.80
 			return
 	if reaction > 0:
 		return
@@ -184,19 +210,32 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 		and bot.planted()
 		and bot.pelvis.basis.y.y > 0.95
 	)
-	var index := program.choose(bot, other, distance, ready)
+	var index := program.choose(bot, other, distance, ready, timers)
 	if index >= 0:
 		activations[index] += 1
+		timers[index] = program.slots[index].cooldown * .1
 		active_slot = index
 		displayed_for = 0.65
 		bot.stride = 0
-		match program.slots[index].action:
-			Action.BLOCK:
-				bot.high_guard = last_high or bot.hp.Head < bot.capacity.Head * B.CHIP_WEAK_HP
+		var action: int = program.slots[index].action
+		match action:
+			Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW:
+				bot.high_guard = action == Action.COVER_HIGH
+				if action == Action.BLOCK:
+					bot.high_guard = last_high or bot.hp.Head < bot.capacity.Head * B.CHIP_WEAK_HP
 				guard_time = B.GUARD_TIME
 				bot.guarding = true
 				blocks += 1
+				if action == Action.BLOCK:
+					evade_high(bot, other)
+			Action.SLIP:
 				evade_high(bot, other)
+			Action.LEFT, Action.RIGHT:
+				direction = -1. if action == Action.LEFT else 1.
+				orbit_time = .69
+				orbit_delay = 1.12
+				circle(bot, other, distance, 0.)
+				flanks += 1
 			Action.BACK:
 				evade_high(bot, other)
 				bot.stride = -0.75
@@ -207,7 +246,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				if distance < B.CHIP_REST_RANGE:
 					bot.stride = -0.75
 			_:
-				strike(bot, other, program.slots[index].action)
+				strike(bot, other, action)
 		return
 	# Without a matching module the chassis only manages range and stamina.
 	if distance < B.RETREAT_DISTANCE or (resting and distance < B.CHIP_REST_RANGE):
@@ -229,15 +268,53 @@ func advance(bot: Rig, distance: float) -> void:
 	bot.stride = clampf(gap * 3.4, .45, 1.14) if gap > .042 else 0.
 
 
+# Choose the mechanical path independently of the chip's target. Keep a second
+# shot compact at close range and use the lead foot to bridge a long entry.
+func choose_technique(target: int, side: String, distance: float, high: bool, low: bool) -> int:
+	match target:
+		Action.JAB:
+			return Punch.STEP_JAB if distance > 1.025 else Punch.STRAIGHT
+		Action.CROSS:
+			return Punch.STRAIGHT
+		Action.RIBS:
+			return Punch.UPPERCUT
+		Action.HOOK:
+			return Punch.HOOK
+		Action.UPPERCUT:
+			return Punch.UPPERCUT
+		Action.OVERHAND:
+			return Punch.OVERHAND
+	if low:
+		return Punch.STRAIGHT
+	if side == "R" and distance > 1.025 and previous_technique != Punch.STEP_JAB:
+		return Punch.STEP_JAB
+	var roll := rng.randf()
+	if distance < 1.04:
+		if high and previous_technique != Punch.HOOK and roll < (.52 if combinations > 0 else .34):
+			return Punch.HOOK
+		if previous_technique != Punch.UPPERCUT and roll < .65:
+			return Punch.UPPERCUT
+	if high and previous_technique != Punch.OVERHAND and (roll > .74 or distance >= 1.04):
+		return Punch.OVERHAND
+	return Punch.STRAIGHT
+
+
 func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 	var side := next_hand
+	if target in [Action.JAB, Action.CROSS]:
+		side = "R" if target == Action.JAB else "L"
+		if bot.hp["Arm" + side] <= 0 or bot.stamina < bot.attack_cost(side):
+			return
 	if bot.hp["Arm" + side] == 0:
 		side = "R" if side == "L" else "L"
 	if bot.hp["Arm" + side] == 0:
 		return
 	# Favour a vulnerable target. A high guard leaves the legs exposed.
 	var low := target == Action.LEGS
-	var high := target == Action.HEAD
+	var high := (
+		target
+		in [Action.HEAD, Action.HOOK, Action.UPPERCUT, Action.OVERHAND, Action.JAB, Action.CROSS]
+	)
 	if target == Action.ADAPT:
 		low = other.guarding or rng.randf() < 0.12
 		high = (
@@ -256,17 +333,24 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 		mark = other.get_node("Head")
 	elif low:
 		mark = other.get_node("ThighR")
-	var looping := high and side == "L" and (other.guarding or rng.randf() < .32)
-	bot.sidestep = 0.0
-	bot.stride = 0.0
-	bot.begin_attack(high, low, side, mark, looping)
+	var gap := other.pelvis.global_position - bot.pelvis.global_position
+	var distance := gap.slide(Vector3.UP).length()
+	var kind := choose_technique(target, side, distance, high, low)
+	bot.sidestep = 0.
+	bot.stride = .85 if kind == Punch.STEP_JAB else 0.
+	bot.begin_attack(high, low, side, mark, kind)
+	previous_technique = kind
 	next_hand = "R" if side == "L" else "L"
 	strikes += 1
 	combinations += 1
-	if combinations >= 2 or bot.stamina < bot.attack_cost(next_hand) or rng.randf() < .26:
+	exiting = combinations >= 3 or bot.stamina < bot.attack_cost(next_hand) or low
+	if not exiting:
+		exiting = rng.randf() < (.14 if combinations == 1 else .66)
+	if exiting:
 		combinations = 0
-		exit_time = rng.randf_range(.33, .70)
-		wait_time = rng.randf_range(1.63, 2.23)
+		exit_time = rng.randf_range(.34, .62)
+		wait_time = rng.randf_range(1.48, 1.92)
+		orbit_time = 0.
 		orbit_delay = 0.
 	else:
-		wait_time = rng.randf_range(.61, .91)
+		wait_time = rng.randf_range(.52, .72)

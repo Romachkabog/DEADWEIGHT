@@ -139,8 +139,15 @@ const RESUME_STAMINA := 64.0
 const FIGHT_GAIN := 49.0
 const FIGHT_DAMP := 6.8
 const FIGHT_LIMIT := 10.0
-const HEAD_SHOCK := 16.0
-const BODY_SHOCK := 29.0
+# Follow-through actuator. Multipliers are additional to the actual normal impulse.
+const JAB_DRIVE := 1.15
+const CROSS_DRIVE := 1.5
+const ARC_DRIVE := 1.85
+const MAX_DRIVE_IMPULSE := 35.
+const MATCH_SHOCK_PER_IMPULSE := 1. / 115.
+const MAX_MATCH_SHOCK := .30
+const HEAD_SHOCK := 37.
+const BODY_SHOCK := 66.
 const RING_HALF_SIZE := Vector2(2.35, 1.98)
 const CORNER_MARK := Vector3(2.12, 0, -1.32)
 const RETURN_GAIT := .66
@@ -153,7 +160,7 @@ const ROUND_LENGTHS := [ROUND_SECONDS, 45.0, 10.0, 15.0]
 const CORNER_SECONDS := 30.0
 const REPAIR_POINTS := 15
 # The manual impact stand still accelerates destruction tests.
-const MATCH_DAMAGE_FACTOR := 0.4
+const MATCH_DAMAGE_FACTOR := .17
 const COUNT_LIMIT := 10.0
 const DOUBLE_WINDOW := 0.15
 const KNOCKDOWN_POINTS := 10

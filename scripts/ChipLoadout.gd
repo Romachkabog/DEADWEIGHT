@@ -3,7 +3,8 @@ extends RefCounted
 
 const Kit = preload("res://scripts/RobotKit.gd")
 const Program = preload("res://scripts/ChipProgram.gd")
-const FILE := "user://deadweight_chips_v2.json"
+const FILE := "user://deadweight_chips_v3.json"
+const PREVIOUS := "user://deadweight_chips_v2.json"
 const CUSTOM := 6
 
 # There is one selector. The saved custom design is independent of the installed chip.
@@ -55,7 +56,7 @@ static func load_pair(path := FILE) -> Array:
 	var pair := [new(), new(2)]
 	var source := path
 	if not FileAccess.file_exists(path) and path == FILE:
-		source = Program.FILE
+		source = PREVIOUS if FileAccess.file_exists(PREVIOUS) else Program.FILE
 	if not FileAccess.file_exists(source):
 		return pair
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))

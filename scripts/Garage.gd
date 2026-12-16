@@ -110,8 +110,11 @@ func open(profiles: Array, bots: Array, file: String) -> void:
 		pair[i].kit = bots[i].kit.copy()
 	archive.clear()
 	archive.resize(10)
-	if FileAccess.file_exists(path):
-		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var source := path
+	if file == Loadout.FILE and not FileAccess.file_exists(source):
+		source = Loadout.PREVIOUS + ".garage"
+	if FileAccess.file_exists(source):
+		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))
 		if raw is Array and raw.size() == 10:
 			for i in 10:
 				var entry := Loadout.decode(raw[i])

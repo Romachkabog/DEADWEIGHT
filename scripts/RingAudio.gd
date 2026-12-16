@@ -42,7 +42,8 @@ func synth(cue: int, duration: float) -> AudioStreamWAV:
 				var noise := rng.randf_range(-1, 1)
 				filtered += 0.48 * (noise - filtered)
 				var rasp := (noise - filtered) * (0.65 + 0.35 * sin(phase * 67))
-				value = 0.67 * sin(phase * (134 - 180 * t)) * exp(-24 * t)
+				value = .85 * sin(phase * (137 - 190 * t)) * exp(-22 * t)
+				value += .72 * sin(phase * 82.) * exp(-13. * t)
 				value += (
 					0.31 * sin(phase * 473) * exp(-11 * t) + 0.23 * sin(phase * 1193) * exp(-14 * t)
 				)
@@ -110,9 +111,9 @@ func reset() -> void:
 
 
 func impact(impulse: float, blocked: bool) -> void:
-	var strength := smoothstep(0.5, 14.0, impulse)
-	var pitch := 1.18 if blocked else lerpf(1.05, 0.76, strength)
-	play(Cue.HIT, lerpf(-13, -4, strength), pitch * rng.randf_range(0.94, 1.06))
+	var strength := smoothstep(1., 38., impulse)
+	var pitch := lerpf(1.24, .98, strength) if blocked else lerpf(1.05, .72, strength)
+	play(Cue.HIT, lerpf(-11., -3., strength), pitch * rng.randf_range(0.94, 1.06))
 
 
 func footsteps(bots: Array, dt: float) -> void:

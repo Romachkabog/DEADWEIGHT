@@ -410,18 +410,19 @@ func _process(_dt: float) -> void:
 
 
 func update_sparks() -> void:
-	flare.light_energy = 3.5 * smoothstep(.32, .45, flash)
+	var power := smoothstep(8., 50., impulse)
+	flare.light_energy = (2.5 + 3. * power) * smoothstep(.32, .45, flash)
 	for i in sparks.size():
 		var spark := sparks[i]
 		spark.visible = flash > 0
 		if spark.visible:
 			var t := .45 - flash
 			var angle := i * 2.4
-			var speed := 0.66 + (i % 5) * .37
+			var speed := (.66 + (i % 5) * .37) * (.8 + .6 * power)
 			spark.rotation.z = angle
 			spark.global_position = (
 				impact
 				+ Vector3(-sin(angle), cos(angle), 0.45) * t * speed
 				- Vector3.UP * t * t * 2.2
 			)
-			spark.scale = Vector3.ONE * flash / .45
+			spark.scale = Vector3.ONE * flash / .45 * (.8 + .55 * power)

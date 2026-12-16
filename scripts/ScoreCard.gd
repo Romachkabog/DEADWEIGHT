@@ -16,7 +16,7 @@ func _ready() -> void:
 		var team := label("", Rect2(259 + i * 152, 8, 145, 30), 14, GOLD if i == 0 else RED)
 		team.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		teams.append(team)
-	var columns := ["Раунд", "Попадания", "Урон", "Нокдауны", "Очки"]
+	var columns := ["Раунд", "Попадания", "Чистый урон", "Нокдауны", "Очки"]
 	for i in B.ROUNDS + 2:
 		var cells := []
 		for j in columns.size():

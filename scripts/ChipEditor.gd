@@ -21,6 +21,20 @@ var speed: Label
 var usage: ProgressBar
 var hint: Label
 var count_label: Label
+var focused := 0
+var pages: Array[Button] = []
+var logic: OptionButton
+var extra_sensor: OptionButton
+var threshold: HSlider
+var cooldown: HSlider
+var threshold_label: Label
+var cooldown_label: Label
+var rule_title: Label
+var rule_preview: Label
+var rule_stats: Label
+var enabled_count: Label
+var earlier: Button
+var later: Button
 var tint := GOLD
 var program: Program:
 	get:
@@ -44,8 +58,8 @@ func _draw() -> void:
 	frame()
 	for side in [0, 1]:
 		var x: int = 36 + 1028 * side
-		for index in Program.SIZE:
-			var y := 210 + 59 * index
+		for index in Program.PAGE_SIZE:
+			var y := 218 + 56 * index
 			draw_line(Vector2(x, y - 11), Vector2(x, y + 11), Color("#417574"), 2)
 			draw_line(Vector2(x, y), Vector2(x + 16 - 32 * side, y), Color("#417574"), 2)
 			draw_circle(Vector2(x, y), 3, MINT.darkened(.4))
@@ -83,12 +97,15 @@ func _ready() -> void:
 	usage.max_value = B.CPU_CLOCK_MHZ
 	usage.add_theme_stylebox_override("background", box(Color("#344a58")))
 	place(usage, Rect2(493, 128, 551, 9))
-	for column in [
-		["СЛОТ", 61], ["ЕСЛИ", 153], ["ТО", 433], ["ПРИОРИТЕТ", 678], ["МГц", 900], ["ПОРЯДОК", 960]
-	]:
-		label(column[0], Rect2(column[1], 150, 100, 26), 13, MUTED)
+	for i in Program.SIZE / Program.PAGE_SIZE:
+		var first := i * Program.PAGE_SIZE
+		var text := "%02d – %02d" % [first + 1, first + Program.PAGE_SIZE]
+		pages.append(button(text, Rect2(53 + i * 104, 151, 96, 33), focus_slot.bind(first)))
+	enabled_count = label("", Rect2(377, 150, 178, 34), 14, MINT)
+	label("ПРИОРИТЕТ", Rect2(560, 150, 131, 34), 12, MUTED)
 	for index in Program.SIZE:
 		add_slot(index)
+	add_inspector()
 	mount = null
 	hint = label("", Rect2(56, 536, 995, 38), 15, MUTED)
 	footer = label("", Rect2(56, 603, 596, 36), 15)
@@ -109,7 +126,11 @@ func add_card(i: int) -> void:
 			details.append(
 				(
 					"%d   %s → %s"
-					% [slot.priority, Program.SENSORS[slot.sensor], Program.ACTIONS[slot.action]]
+					% [
+						slot.priority,
+						Program.condition_name(slot.sensor, slot.threshold),
+						Program.ACTIONS[slot.action]
+					]
 				)
 			)
 	card.tooltip_text = "\n".join(details)
@@ -139,9 +160,9 @@ func show_page(custom: bool) -> void:
 func dropdown(values: Array, rect: Rect2, field: String, index: int) -> OptionButton:
 	var option := OptionButton.new()
 	option.fit_to_longest_item = false
-	option.add_theme_font_size_override("font_size", 15)
+	option.add_theme_font_size_override("font_size", 14)
 	option.get_popup().add_theme_font_size_override("font_size", 15)
-	option.get_popup().add_theme_constant_override("v_separation", 10)
+	option.get_popup().add_theme_constant_override("v_separation", 4)
 	option.get_popup().add_theme_stylebox_override("panel", box(INK, Color("#527485")))
 	for title in values:
 		option.add_item(title)
@@ -150,41 +171,42 @@ func dropdown(values: Array, rect: Rect2, field: String, index: int) -> OptionBu
 	return option
 
 
+func slider(rect: Rect2, low: int, high: int, index: int, field: String) -> HSlider:
+	var control := HSlider.new()
+	control.min_value = low
+	control.max_value = high
+	control.step = 1
+	control.scrollable = false
+	control.add_theme_stylebox_override("slider", box(Color("#435866"), Color.TRANSPARENT, 3))
+	control.get_theme_stylebox("slider").set_content_margin_all(3)
+	control.value_changed.connect(edit.bind(index, field))
+	place(control, rect)
+	return control
+
+
 func add_slot(index: int) -> void:
-	var y := 183 + index * 59
+	var y := 192 + (index % Program.PAGE_SIZE) * 56
 	var panel := Panel.new()
-	place(panel, Rect2(49, y, 1002, 53))
-	var grip := button("⋮ %02d" % (index + 1), Rect2(54, y + 7, 53, 39), Callable())
+	place(panel, Rect2(50, y, 676, 51))
+	var grip := button("⋮ %02d" % (index + 1), Rect2(56, y + 6, 53, 39), focus_slot.bind(index))
 	grip.mouse_default_cursor_shape = Control.CURSOR_DRAG
-	grip.tooltip_text = "Перетащите модуль на другую строку"
-	var enabled := CheckBox.new()
+	grip.tooltip_text = "Выбрать или перетащить правило"
+	var enabled := Button.new()
+	enabled.toggle_mode = true
+	enabled.add_theme_font_size_override("font_size", 17)
 	enabled.toggled.connect(edit.bind(index, "enabled"))
-	var switch_bg := box(Color("#354e5c"), Color("#638090"), 4)
-	switch_bg.set_content_margin_all(4)
-	for state in ["normal", "hover", "pressed", "hover_pressed"]:
-		enabled.add_theme_stylebox_override(state, switch_bg)
-	place(enabled, Rect2(110, y + 11, 31, 31))
-	var condition := dropdown(Program.SENSORS, Rect2(152, y + 7, 239, 39), "sensor", index)
-	label("→", Rect2(399, y + 7, 26, 39), 20, MINT)
-	var action := dropdown(Program.ACTIONS, Rect2(431, y + 7, 215, 39), "action", index)
-	var priority := HSlider.new()
-	priority.min_value = 1
-	priority.max_value = 100
-	priority.step = 1
-	priority.scrollable = false
-	priority.add_theme_stylebox_override("slider", box(Color("#435866"), Color.TRANSPARENT, 3))
-	priority.get_theme_stylebox("slider").set_content_margin_all(3)
-	priority.value_changed.connect(edit.bind(index, "priority"))
-	place(priority, Rect2(676, y + 9, 144, 36))
-	var value := label("", Rect2(833, y + 7, 40, 39), 16)
-	var cost := label("", Rect2(899, y + 7, 49, 39), 15, MINT)
-	var up := button("↑", Rect2(956, y + 7, 40, 39), move_slot.bind(index, index - 1))
-	var down := button("↓", Rect2(1002, y + 7, 40, 39), move_slot.bind(index, index + 1))
-	up.disabled = index == 0
-	down.disabled = index == Program.SIZE - 1
-	for node: Control in [panel, grip, enabled, condition, action, priority, up, down]:
+	place(enabled, Rect2(111, y + 11, 28, 29))
+	var condition := dropdown(Program.SENSORS, Rect2(142, y + 6, 190, 39), "sensor", index)
+	var action := dropdown(Program.ACTIONS, Rect2(348, y + 6, 195, 39), "action", index)
+	var priority := slider(Rect2(551, y + 8, 76, 35), 1, 100, index, "priority")
+	var value := label("", Rect2(632, y + 5, 33, 39), 14)
+	var detail := button("•••", Rect2(664, y + 6, 56, 39), focus_slot.bind(index))
+	detail.add_theme_font_size_override("font_size", 13)
+	var controls := [panel, grip, enabled, condition, action, priority, detail]
+	for node: Control in controls:
 		var drag := start_drag.bind(index) if node == grip else Callable()
 		node.set_drag_forwarding(drag, can_drop, drop.bind(index))
+	controls.append(value)
 	rows.append(
 		{
 			"panel": panel,
@@ -194,13 +216,81 @@ func add_slot(index: int) -> void:
 			"action": action,
 			"priority": priority,
 			"value": value,
-			"cost": cost
+			"detail": detail,
+			"controls": controls
 		}
 	)
 
 
+func add_inspector() -> void:
+	var panel := Panel.new()
+	panel.add_theme_stylebox_override("panel", box(Color("#182d3b"), Color("#3d626d"), 9))
+	place(panel, Rect2(739, 150, 309, 373))
+	rule_title = label("", Rect2(754, 158, 191, 32), 16, MINT)
+	earlier = button("↑", Rect2(953, 156, 37, 34), shift_rule.bind(-1))
+	later = button("↓", Rect2(996, 156, 37, 34), shift_rule.bind(1))
+	earlier.tooltip_text = "Поднять правило, в том числе на предыдущую страницу"
+	later.tooltip_text = "Опустить правило, в том числе на следующую страницу"
+	logic = dropdown(Program.LINKS, Rect2(754, 199, 278, 34), "link", -1)
+	extra_sensor = dropdown(Program.SENSORS, Rect2(754, 239, 278, 34), "secondary", -1)
+	threshold_label = label("", Rect2(754, 280, 278, 23), 14)
+	threshold = slider(Rect2(754, 303, 278, 23), 5, 95, -1, "threshold")
+	threshold.tooltip_text = "Общий порог для стамины и прочности в этом правиле"
+	cooldown_label = label("", Rect2(754, 331, 278, 23), 14)
+	cooldown = slider(Rect2(754, 355, 278, 23), 0, 50, -1, "cooldown")
+	cooldown.tooltip_text = "Остальные правила продолжают работать. Пауза снижает нагрузку действия на ЦПУ."
+	rule_preview = label("", Rect2(754, 381, 278, 81), 15)
+	rule_preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rule_stats = label("", Rect2(754, 470, 278, 35), 14, MINT)
+
+
+func shift_rule(step: int) -> void:
+	move_slot(focused, focused + step)
+
+
+func focus_slot(index: int) -> void:
+	focused = index
+	refresh()
+
+
+func refresh_inspector() -> void:
+	var slot: Dictionary = program.slots[focused]
+	rule_title.text = "ПРАВИЛО   %02d" % (focused + 1)
+	earlier.disabled = focused == 0
+	later.disabled = focused == Program.SIZE - 1
+	for field in ["link", "secondary"]:
+		var drop_down := logic if field == "link" else extra_sensor
+		drop_down.select(slot[field])
+		paint(drop_down, INK, TEXT)
+	for sensor in Program.PERCENT:
+		extra_sensor.set_item_text(sensor, Program.condition_name(sensor, slot.threshold))
+	extra_sensor.disabled = slot.link == Program.Link.SINGLE
+	extra_sensor.modulate.a = .38 if extra_sensor.disabled else 1.
+	threshold.editable = (
+		slot.sensor in Program.PERCENT
+		or (not extra_sensor.disabled and slot.secondary in Program.PERCENT)
+	)
+	threshold.modulate.a = 1. if threshold.editable else .3
+	threshold.set_value_no_signal(slot.threshold)
+	threshold_label.text = (
+		"Порог   < %d%%" % slot.threshold if threshold.editable else "Порог   ·   не применяется"
+	)
+	cooldown.set_value_no_signal(slot.cooldown)
+	cooldown_label.text = "Пауза после выбора   %.1f с" % (slot.cooldown * .1)
+	rule_preview.text = Program.describe(slot)
+	rule_stats.text = (
+		"%d МГц   ·   %s" % [program.cost(focused), "Включено" if slot.enabled else "Выключено"]
+	)
+	rule_stats.add_theme_color_override("font_color", MINT if slot.enabled else MUTED)
+	enabled_count.text = "Активно   %d / %d" % [program.active_count(), Program.SIZE]
+	for i in pages.size():
+		var current := i == focused / Program.PAGE_SIZE
+		paint(pages[i], tint if current else INK, INK if current else TEXT)
+
+
 func select_robot(index: int) -> void:
 	selected = index
+	focused = 0
 	show_page(drafts[index].choice == Loadout.CUSTOM)
 
 
@@ -210,16 +300,16 @@ func use_preset(index: int) -> void:
 
 
 func edit(value: Variant, index: int, field: String) -> void:
+	if index < 0:
+		index = focused
+	focused = index
 	if field == "enabled" and not value and program.active_count() <= Program.MIN_ACTIVE:
 		rows[index].enabled.set_pressed_no_signal(true)
+		refresh()
 		hint.text = "Оставьте хотя бы четыре модуля. Сначала включите другой слот."
 		return
 	program.slots[index][field] = value if field == "enabled" else int(value)
-	if field == "priority":
-		rows[index].value.text = str(int(value))
-		refresh_presets()
-	else:
-		refresh()
+	refresh()
 
 
 func start_drag(_pos: Vector2, index: int) -> Variant:
@@ -227,7 +317,11 @@ func start_drag(_pos: Vector2, index: int) -> Variant:
 	var preview := Button.new()
 	preview.text = (
 		"  %02d    %s   →   %s  "
-		% [index + 1, Program.SENSORS[slot.sensor], Program.ACTIONS[slot.action]]
+		% [
+			index + 1,
+			Program.condition_name(slot.sensor, slot.threshold),
+			Program.ACTIONS[slot.action]
+		]
 	)
 	paint(preview, tint, INK)
 	preview.custom_minimum_size.y = 42
@@ -248,7 +342,7 @@ func move_slot(from: int, to: int) -> void:
 		return
 	var moving: Dictionary = program.slots.pop_at(from)
 	program.slots.insert(to, moving)
-	refresh()
+	focus_slot(to)
 
 
 func refresh_presets() -> void:
@@ -258,7 +352,9 @@ func refresh_presets() -> void:
 		else "Наведите курсор на карточку, чтобы увидеть правила чипа."
 	)
 	var viewed: Program = program if builder.visible else drafts[selected].make_chip()
-	var totals := [0, 0, 0, 0, 0, 0]
+	var totals := []
+	totals.resize(Program.SIZE)
+	totals.fill(0)
 	var used := false
 	for pair in last_bout:
 		var ai = pair[selected]
@@ -268,8 +364,9 @@ func refresh_presets() -> void:
 				totals[i] += ai.activations[i]
 	if used:
 		footer.text = "Выбор слотов за бой  "
-		for i in Program.SIZE:
-			footer.text += "   %02d × %d" % [i + 1, totals[i]]
+		var start := (focused / Program.PAGE_SIZE) * Program.PAGE_SIZE if builder.visible else 0
+		for i in range(start, start + Program.PAGE_SIZE):
+			footer.text += "  %02d×%d" % [i + 1, totals[i]]
 
 
 func refresh() -> void:
@@ -303,19 +400,37 @@ func refresh() -> void:
 	if gallery.visible:
 		hint.text = "Выбор готового чипа сохранит вашу схему во вкладке «Свой чип»."
 		return
+	refresh_inspector()
 	for i in rows.size():
 		var slot: Dictionary = program.slots[i]
 		var row := rows[i]
+		var active: bool = i / Program.PAGE_SIZE == focused / Program.PAGE_SIZE
+		for control in row.controls:
+			control.visible = active
+		if not active:
+			continue
 		row.panel.add_theme_stylebox_override(
-			"panel", box(Color("#1a303e") if slot.enabled else Color("#15232d"), Color("#2a4552"))
+			"panel",
+			box(
+				Color("#1a303e") if slot.enabled else Color("#15232d"),
+				tint if focused == i else Color("#2a4552")
+			)
 		)
 		paint(row.grip, INK, tint if slot.enabled else MUTED)
 		row.enabled.set_pressed_no_signal(slot.enabled)
+		row.enabled.text = "✓" if slot.enabled else "+"
+		paint(
+			row.enabled,
+			Color("#244844") if slot.enabled else Color("#2a4050"),
+			MINT if slot.enabled else MUTED
+		)
 		row.enabled.tooltip_text = "Отключить модуль" if slot.enabled else "Включить модуль"
 		for field in ["sensor", "action"]:
 			row[field].select(slot[field])
 			paint(row[field], INK, TEXT if slot.enabled else MUTED)
-		row.sensor.tooltip_text = "Условие   ·   %d МГц" % Program.SENSOR_MHZ[slot.sensor]
+		for sensor in Program.PERCENT:
+			row.sensor.set_item_text(sensor, Program.condition_name(sensor, slot.threshold))
+		row.sensor.tooltip_text = Program.describe(slot)
 		row.action.tooltip_text = "Действие   ·   %d МГц" % Program.ACTION_MHZ[slot.action]
 		row.priority.set_value_no_signal(slot.priority)
 		var track := box(tint if slot.enabled else MUTED)
@@ -323,7 +438,9 @@ func refresh() -> void:
 		row.priority.add_theme_stylebox_override("grabber_area", track)
 		row.priority.add_theme_stylebox_override("grabber_area_highlight", track)
 		row.value.text = str(slot.priority)
-		row.cost.text = str(program.cost(i)) if slot.enabled else "—"
+		row.detail.text = "•••" if slot.link == Program.Link.SINGLE else Program.LINKS[slot.link]
+		row.detail.tooltip_text = Program.describe(slot) + "   ·   %d МГц" % program.cost(i)
+		paint(row.detail, tint if focused == i else INK, INK if focused == i else MINT)
 		row.priority.modulate.a = 1.0 if slot.enabled else 0.4
 	var load_value := program.load_mhz()
 	var clock: int = drafts[selected].cpu()
@@ -340,11 +457,27 @@ func refresh() -> void:
 	speed.add_theme_color_override("font_color", color)
 	usage.value = load_value
 	usage.add_theme_stylebox_override("fill", box(color))
-	hint.text = "Включите 4–6 модулей. Для перестановки тяните за номер слота или используйте стрелки."
+	hint.text = "Выберите номер для настройки. Все три страницы действуют вместе. Потяните за номер, чтобы изменить порядок."
+	var slot: Dictionary = program.slots[focused]
+	if slot.sensor in [Program.Sensor.LANDED, Program.Sensor.MISSED, Program.Sensor.BLOCKED]:
+		hint.text = "Робот помнит результат последнего удара 2,5 с или до начала следующей атаки."
 	if choice != Loadout.CUSTOM:
 		hint.text = "Чтобы робот использовал эту схему, нажмите «Установить», затем «Сохранить»."
 	if extra > 0:
-		hint.text = "ЦПУ перегружен. Упростите модуль или оставьте схему с задержкой реакции."
+		hint.text = "ЦПУ перегружен. Добавьте паузу после выбора или отключите менее важные правила."
+	if (
+		slot.enabled
+		and slot.link == Program.Link.UNLESS
+		and slot.secondary in [Program.Sensor.ALWAYS, slot.sensor]
+	):
+		hint.text = "Это правило не сработает. Второе условие исключает первое."
+	elif (
+		slot.enabled
+		and slot.action in Program.ATTACKS
+		and slot.sensor == Program.Sensor.FAR
+		and slot.link != Program.Link.ANY
+	):
+		hint.text = "Слишком далеко для атаки. Попробуйте «Сблизиться» или условие «В зоне удара»."
 	if not has_strike():
 		hint.text = "Нет активных ударов. Робот сможет двигаться и защищаться, но сам не атакует."
 
@@ -353,16 +486,8 @@ func has_strike() -> bool:
 	for slot in program.slots:
 		if (
 			slot.enabled
-			and slot.sensor != Program.Sensor.FAR
-			and (
-				slot.action
-				in [
-					Program.Action.ADAPT,
-					Program.Action.HEAD,
-					Program.Action.BODY,
-					Program.Action.LEGS
-				]
-			)
+			and (slot.sensor != Program.Sensor.FAR or slot.link == Program.Link.ANY)
+			and slot.action in Program.ATTACKS
 		):
 			return true
 	return false

@@ -1,0 +1,109 @@
+extends RefCounted
+
+const B = preload("res://scripts/BalanceConfig.gd")
+
+enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB }
+
+
+static func title(kind: int, side: String, low: bool) -> String:
+	if low:
+		return "По опорам"
+	match kind:
+		OVERHAND:
+			return "Оверхенд"
+		HOOK:
+			return "Хук"
+		UPPERCUT:
+			return "Апперкот"
+		STEP_JAB:
+			return "Джеб с шагом"
+	return "Джеб" if side == "R" else "Кросс"
+
+
+static func draw(kind: int, lead: bool) -> float:
+	match kind:
+		HOOK:
+			return .185
+		UPPERCUT:
+			return .21
+		OVERHAND:
+			return .195
+		STEP_JAB:
+			return .125
+	return B.JAB_DRAW if lead else B.CROSS_DRAW
+
+
+static func duration_scale(kind: int, lead: bool) -> float:
+	# The jab has a short path. Allow time for the elbow to get outside on an arc.
+	match kind:
+		HOOK, OVERHAND:
+			return 1.24 if lead else 1.05
+		UPPERCUT:
+			return 1.13 if lead else 1.
+	return 1.
+
+
+static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
+	var drive := smoothstep(0., .75, reach)
+	match kind:
+		HOOK:
+			return .59 * drive - .30 * load
+		OVERHAND:
+			return .53 * drive - .26 * load
+		UPPERCUT:
+			return .47 * drive - .19 * load
+	return (.32 if lead else .44) * drive - (.08 if lead else .20) * load
+
+
+# Upper pitch, elbow bend, bearing and axial rotation of the upper arm.
+# The last angle turns the elbow hinge out of the vertical plane for a hook.
+static func pose(
+	kind: int,
+	lead: bool,
+	high: bool,
+	low: bool,
+	angle: float,
+	bearing: float,
+	reach: float,
+	load: float,
+	returning: bool
+) -> Vector4:
+	var side := 1. if lead else -1.
+	var rest := .245 if lead else .06
+	var yaw := side * (-.09 if lead else -.07)
+	var guard := Vector4(rest, (2.46 if lead else 2.56) - rest, yaw, 0)
+	var arc := sin(reach * PI)
+	var lift := PI * .5 + angle
+	if kind == HOOK:
+		var chamber := Vector4(1.58, 1.70, -1.03 * side, 1.07 * side)
+		var sweep := Vector4(lift - .22, .89, bearing - .31 * side, 1.14 * side)
+		if returning:
+			return guard.lerp(sweep, reach)
+		var punch := guard.lerp(chamber, clampf(load + reach, 0., 1.)).lerp(sweep, reach)
+		punch.z -= side * .39 * arc
+		punch.x += .20 * arc
+		return punch
+	if kind == UPPERCUT:
+		var scoop := Vector4(-.07, 1.67, .24 * side, .10 * side)
+		var finish := Vector4(lift - .33, .85, bearing + .085 * side, 0.)
+		if returning:
+			return guard.lerp(finish, reach)
+		var punch := guard.lerp(scoop, clampf(load + reach, 0., 1.)).lerp(finish, reach)
+		punch.x += arc * (.065 if high else -.075)
+		punch.y += .16 * arc
+		return punch
+	if kind == OVERHAND:
+		var chamber := Vector4(.89, 2.21, -.47 * side, .48 * side)
+		var finish := Vector4(lift - .275, .29, bearing + .12 * side, .24 * side)
+		if returning:
+			return guard.lerp(finish, reach)
+		var punch := guard.lerp(chamber, clampf(load + reach, 0., 1.)).lerp(finish, reach)
+		punch.x += .54 * arc
+		punch.z -= side * .25 * arc
+		return punch
+	var flex := lerpf(2.42, .105, smoothstep(.04, 1., reach))
+	var pitch := lerpf(rest, lift - .055, reach)
+	pitch -= load * (.14 if lead else .29)
+	pitch += arc * (.53 if high else (-.075 if not low else .02))
+	yaw = lerpf(yaw, bearing + side * (.044 + .144 * arc), smoothstep(0., .40, reach + .235 * load))
+	return Vector4(pitch, flex, yaw, 0.)
