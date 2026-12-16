@@ -60,8 +60,13 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		if strength > strengths.get(part, 0.):
 			contacts[part] = i
 			strengths[part] = strength
+	# A brush against a passing forearm should neither end the stroke
+	# nor earn a point. Later contact must still pass the same physical test.
+	var threshold := (
+		B.MIN_HAND_CONTACT if attacker.dueling and not head_attack and not kick else B.MIN_IMPULSE
+	)
 	for part in totals:
-		if totals[part] > impulse and totals[part] >= B.MIN_IMPULSE:
+		if totals[part] > impulse and totals[part] >= threshold:
 			zone = part
 			impulse = totals[part]
 	if zone == &"":
@@ -79,7 +84,8 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		and zone in [&"ArmL", &"ArmR"]
 		and defender.working(zone)
 	)
-	if attacker.dueling and attacker.kit and not attacker.yielding:
+	# Releasing trapped arms switches off their drives, not the neck servo.
+	if attacker.dueling and attacker.kit and (head_attack or not attacker.yielding):
 		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
 		if attacker.technique in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT]:
 			factor = B.ARC_DRIVE
@@ -91,6 +97,8 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 			factor = .86
 		elif attacker.technique == Rig.Punch.RUSH:
 			factor = B.CROSS_DRIVE
+		if not head_attack and not kick and not blocked and zone != &"Head":
+			factor += B.BODY_DRIVE
 		# Jolt reports the normal pointing into the striking part. Push back along it.
 		var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_zone)
 		drive = -state.get_contact_local_normal(index) * minf(limit, contact_impulse * factor)
@@ -109,17 +117,18 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 		source.apply_impulse(-drive, impact - source.global_position)
 	attacker.connected = true
 	attacker.remember(Rig.Outcome.BLOCKED if blocked else Rig.Outcome.LANDED)
-	attacker.recoil()
+	attacker.contact_response(blocked)
 	var raw := impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
 	if blocked:
 		defender.spend(B.MATCH_BLOCK_COST if defender.dueling else B.BLOCK_COST)
 		if defender.dueling:
 			defender.regen_delay = B.DEFENSE_REGEN_DELAY
-	elif not defender.dueling or zone in [&"Head", &"Torso"]:
+	elif not defender.dueling or zone in [&"Head", &"Torso"] or impulse >= 24.:
 		defender.stagger = B.STAGGER_TIME
 		if defender.dueling:
 			defender.recoil_side = drive.normalized().dot(defender.pelvis.global_basis.z)
-			defender.shock = minf(impulse * B.MATCH_SHOCK_PER_IMPULSE, B.MAX_MATCH_SHOCK)
+			var response := 1. if zone in [&"Head", &"Torso"] else .53
+			defender.shock = response * minf(impulse * B.MATCH_SHOCK_PER_IMPULSE, B.MAX_MATCH_SHOCK)
 		else:
 			defender.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
 	damage = defender.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))

@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Clips = preload("res://scripts/MotionClips.gd")
 const B = preload("res://scripts/BalanceConfig.gd")
 
 enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB, RUSH, RETREAT, HEADBUTT, RAM, KICK }
@@ -71,6 +72,17 @@ static func duration_scale(kind: int, lead: bool) -> float:
 	return 1.
 
 
+static func sample(kind: int, t: float) -> Vector3:
+	match kind:
+		OVERHAND, HOOK:
+			return Clips.pose(Clips.ARC, t)
+		UPPERCUT:
+			return Clips.pose(Clips.RISING, t)
+		STEP_JAB, RUSH, RETREAT:
+			return Clips.pose(Clips.LUNGE, t)
+	return Clips.pose(Clips.STRAIGHT, t)
+
+
 static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 	var drive := smoothstep(0., .75, reach)
 	match kind:
@@ -132,7 +144,7 @@ static func pose(
 		if returning:
 			return guard.lerp(finish, reach)
 		var punch := guard.lerp(chamber, clampf(load + reach, 0., 1.)).lerp(finish, reach)
-		punch.x += .54 * arc
+		punch.x += .59 * arc
 		punch.z -= side * .25 * arc
 		return punch
 	if kind == RETREAT:

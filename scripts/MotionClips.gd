@@ -1,0 +1,118 @@
+extends RefCounted
+
+# Keys are phase, swing travel, toe clearance (m), support leg compression (m).
+# Each clip owns a whole support change. The physics rig solves the joint
+# angles and can miss the intended landing, e.g. after a collision.
+const STEP := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.14, .02, .036, .002),
+	Vector4(.39, .30, .121, .002),
+	Vector4(.65, .78, .108, .006),
+	Vector4(.86, .989, .034, .003),
+	Vector4(1., 1., 0., 0.)
+]
+const CUT := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.16, .04, .055, .002),
+	Vector4(.44, .39, .134, .002),
+	Vector4(.72, .89, .091, .009),
+	Vector4(.90, .99, .028, .003),
+	Vector4(1., 1., 0., 0.)
+]
+const RUN := [
+	Vector4(0., 0., 0., .016),
+	Vector4(.14, .018, .090, .037),
+	Vector4(.33, .145, .218, .026),
+	Vector4(.55, .55, .242, .004),
+	Vector4(.75, .922, .119, .006),
+	Vector4(.9, 1.015, .039, .036),
+	Vector4(1., 1., 0., .068)
+]
+# Normalized time, heel pitch, hip counterrotation, forearm pump.
+const SPRINT := [
+	Vector4(0., -.18, -.07, -.15),
+	Vector4(.25, -.61, -.08, -.24),
+	Vector4(.54, -.27, .02, .04),
+	Vector4(.81, .125, .09, .26),
+	Vector4(1., 0., .07, .15)
+]
+
+# Strike tracks: phase after the draw, reach, knee load, hip drive.
+# The arm lags the weight transfer. A short piston and a rising arc
+# have different acceleration profiles even on the same chassis.
+const STRAIGHT := [
+	Vector4(0., 0., 1., 0.),
+	Vector4(.24, .112, .90, .23),
+	Vector4(.57, .60, .39, .79),
+	Vector4(.84, .95, .08, .98),
+	Vector4(1., 1., 0., 1.)
+]
+const ARC := [
+	Vector4(0., 0., 1., 0.),
+	Vector4(.26, .143, .94, .18),
+	Vector4(.56, .58, .47, .71),
+	Vector4(.82, .93, .1, .97),
+	Vector4(1., 1., 0., 1.)
+]
+const RISING := [
+	Vector4(0., 0., 1., 0.),
+	Vector4(.25, .124, .97, .18),
+	Vector4(.5, .46, .51, .57),
+	Vector4(.83, .932, .03, .94),
+	Vector4(1., 1., 0., 1.)
+]
+const LUNGE := [
+	Vector4(0., 0., 1., 0.),
+	Vector4(.22, .15, .65, .36),
+	Vector4(.56, .62, .09, .78),
+	Vector4(.85, .96, 0., .99),
+	Vector4(1., 1., 0., 1.)
+]
+# Ram: leading shoulder dips, visor follows, and the rear leg extends.
+# Channels are chest pitch, visor pitch and horizontal weight transfer.
+const RAM := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.19, .132, .066, .176),
+	Vector4(.52, .555, .46, .63),
+	Vector4(.82, .86, .814, .89),
+	Vector4(1., 1., 1., 1.)
+]
+# Phase after contact, extension, shoulder follow-through and hip follow-through.
+const DRIVE := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.13, .75, .80, .62),
+	Vector4(.29, 1., 1., 1.),
+	Vector4(.51, .68, .67, .91),
+	Vector4(.80, .12, .18, .26),
+	Vector4(1., 0., 0., 0.)
+]
+
+# Reposition a trapped arm before trying the rise again. Values are
+# shoulder abduction, forward reach and torso curl. Feet retain contact.
+const REBRACE := [
+	Vector4(0., 0., 0., 0.),
+	Vector4(.18, .84, .27, .15),
+	Vector4(.4, 1.08, 1.38, .67),
+	Vector4(.62, .85, 1.68, 1.),
+	Vector4(.83, .48, .52, .9),
+	Vector4(1., 0., 0., 0.)
+]
+
+
+# Nonuniform cubic interpolation. End tangents are zero at fixed poses.
+static func pose(keys: Array, t: float) -> Vector3:
+	var i := 0
+	while i < keys.size() - 2 and t > keys[i + 1].x:
+		i += 1
+	var a: Vector4 = keys[i]
+	var b: Vector4 = keys[i + 1]
+	var width := b.x - a.x
+	var u := clampf((t - a.x) / width, 0., 1.)
+	var p := a.lerp(b, u * u * (3. - 2. * u))
+	if i > 0:
+		var prev: Vector4 = keys[i - 1]
+		p += (b - prev) * (width * u * (1. - u) * (1. - u) / (b.x - prev.x))
+	if i + 2 < keys.size():
+		var next: Vector4 = keys[i + 2]
+		p -= (next - a) * (width * u * u * (1. - u) / (next.x - a.x))
+	return Vector3(p.y, p.z, p.w)

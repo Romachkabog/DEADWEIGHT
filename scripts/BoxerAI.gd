@@ -32,6 +32,7 @@ var last_high := true
 var last_aim_high := false
 var previous_technique := -1
 var exiting := false
+var opening_range := B.OPENING_READ
 var entry := -1
 var entry_time := 0.
 var defended := false
@@ -45,6 +46,12 @@ func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_
 	timers.resize(Program.SIZE)
 	timers.fill(0.)
 	program = configuration.copy() if configuration else Program.new()
+	# Only chips which can start from distance commit before the two
+	# fighters have had a chance to read one another's stance.
+	for slot in program.slots:
+		if slot.enabled and slot.action in Program.RUNS:
+			opening_range = B.RUN_RANGE
+			break
 	throttle = program.delay(clock)
 	reaction = throttle
 	rng.seed = seed_value
@@ -89,6 +96,14 @@ func circle(bot: Rig, other: Rig, distance: float, dt: float) -> void:
 	if orbit_time <= 0 and orbit_delay <= 0 and distance < 1.78:
 		if near_edge or at.dot(tangent) * direction > .44:
 			direction *= -1
+		elif other.working(&"ArmL") != other.working(&"ArmR"):
+			# Circle toward a disabled shoulder, using the opponent's actual facing.
+			var open_side := (
+				other.pelvis.global_basis.z * (1. if not other.working(&"ArmR") else -1.)
+			)
+			direction = 1. if open_side.dot(tangent) > 0. else -1.
+		elif bot.outcome == Rig.Outcome.BLOCKED:
+			direction = -1. if bot.hand == "R" else 1.
 		elif rng.randf() < .4:
 			direction *= -1
 		orbit_time = rng.randf_range(.86, 1.45)
@@ -98,6 +113,9 @@ func circle(bot: Rig, other: Rig, distance: float, dt: float) -> void:
 		orbit_time = 0.
 		direction *= -1
 	var pace := 1.34 if other.attacking or other.guarding else 1.12
+	# On a missed swing step across the line rather than chasing the gloves.
+	if other.outcome == Rig.Outcome.MISSED and other.counter_window > 0.:
+		pace = 1.48
 	bot.sidestep = direction * pace if orbit_time > 0 else 0.
 	if absf(at.x) > border.x or absf(at.z) > border.y:
 		bot.sidestep = clampf(-at.dot(tangent) * 1.4, -1.2, 1.2)
@@ -131,7 +149,9 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 	)
 	var reach := 1.035
 	if head:
-		reach = .68 if entry == Action.RAM else .705
+		# Large boots meet the opponent sooner. Commit before the next
+		# knee lift can run into the defender's stance.
+		reach = .835 + .145 * maxf(0., 1. - bot.step_rate) if entry == Action.RAM else .71
 	var trigger := reach + clampf(closing, 0., 1.25) * .10
 	var unsafe := not bot.mobile() or bot.yielding or bot.stagger > 0. or other.airborne > .085
 	if head and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO:
@@ -144,7 +164,7 @@ func approach(bot: Rig, other: Rig, distance: float, error: float, dt: float) ->
 		return
 	bot.sidestep = 0.
 	bot.stride = 1.48
-	bot.head_entry = head and distance < .92
+	bot.head_entry = head and distance < 1.19
 	if distance > trigger:
 		return
 	var action := entry
@@ -183,7 +203,7 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	# can exploit a repeated guard without bypassing the actual arm colliders.
 	if other.attacking and other.release_time >= 0:
 		last_high = other.high_target
-	if strikes > 0 or distance < B.RUN_RANGE:
+	if strikes > 0 or distance < opening_range:
 		wait_time -= dt
 	displayed_for -= dt
 	if displayed_for <= 0:
@@ -412,6 +432,7 @@ func strike(bot: Rig, other: Rig, target := Action.ADAPT) -> void:
 		entry_time = 0.
 		bot.running = true
 		bot.head_entry = target == Action.HEADBUTT
+		bot.short_entry = bot.head_entry
 		bot.guarding = false
 		bot.sidestep = 0.
 		bot.stride = 1.48
@@ -459,7 +480,7 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 		]
 	)
 	if target == Action.ADAPT:
-		low = other.guarding or rng.randf() < 0.12
+		low = (other.guarding and other.high_guard) or rng.randf() < 0.12
 		high = (
 			not low
 			and (
@@ -477,6 +498,13 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 			high = not last_aim_high
 			if high and side == "L":
 				target = Action.CROSS
+		# Prefer a damaged exposed area over the random change of level.
+		if other.guarding and not other.high_guard:
+			high = true
+			low = false
+		elif not other.guarding and absf(other.wear(&"Torso") - other.wear(&"Head")) > .20:
+			high = other.wear(&"Head") > other.wear(&"Torso")
+			low = false
 	if target == Action.RUSH:
 		high = not last_aim_high and not (other.guarding and other.high_guard)
 	if target == Action.COUNTER:
