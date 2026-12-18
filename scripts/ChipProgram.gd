@@ -64,7 +64,8 @@ enum Action {
 	SUPERMAN,
 	KNEE,
 	LOW_KICK,
-	FLYING_KICK
+	FLYING_KICK,
+	CHECK_HOOK
 }
 enum Link { SINGLE, ALL, ANY, UNLESS }
 const ATTACKS := [
@@ -88,12 +89,14 @@ const ATTACKS := [
 	Action.SUPERMAN,
 	Action.KNEE,
 	Action.LOW_KICK,
-	Action.FLYING_KICK
+	Action.FLYING_KICK,
+	Action.CHECK_HOOK
 ]
 const JUMPS := [Action.SUPERMAN, Action.KNEE, Action.FLYING_KICK]
 const LEGS := [Action.KICK, Action.LOW_KICK, Action.KNEE, Action.FLYING_KICK]
 const BURSTS := [Action.DASH, Action.BOUNCE, Action.CUT]
 const REACH := {
+	Action.CHECK_HOOK: Vector2(.80, 1.02),
 	Action.LARIAT: Vector2(.82, 1.09),
 	Action.SUPERMAN: Vector2(1.24, 1.61),
 	Action.KNEE: Vector2(1.04, 1.25),
@@ -173,7 +176,8 @@ const ACTIONS := [
 	"Супермен",
 	"Колено в прыжке",
 	"Лоу-кик",
-	"Ногой в прыжке"
+	"Ногой в прыжке",
+	"Чек-хук с уходом"
 ]
 const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6, 8]
 const ACTION_MHZ := [
@@ -209,7 +213,8 @@ const ACTION_MHZ := [
 	18,
 	19,
 	14,
-	21
+	21,
+	16
 ]
 const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
 const DESCRIPTIONS := [
@@ -331,7 +336,7 @@ func _init(preset := 0) -> void:
 			rule(Sensor.LOW_GUARD, Action.OVERHAND, 82, false),
 			rule(Sensor.MY_HEAD, Action.COVER_HIGH, 88, false, Link.ALL, Sensor.ATTACK, 30),
 			rule(Sensor.LANDED, Action.CROSS, 73, false, Link.UNLESS, Sensor.TIRED, 35, 18),
-			rule(Sensor.BLOCKED, Action.BODY, 75, false, Link.ALL, Sensor.NEAR),
+			rule(Sensor.BLOCKED, Action.CHECK_HOOK, 81, false, Link.ALL, Sensor.NEAR, 40, 23),
 			rule(Sensor.MISSED, Action.RIGHT, 72, false, Link.SINGLE, Sensor.ALWAYS, 40, 25),
 			rule(Sensor.INSIDE, Action.HOOK, 62, false, Link.UNLESS, Sensor.GUARD),
 			rule(Sensor.RETURNING, Action.UPPERCUT, 79, false, Link.ALL, Sensor.NEAR),
@@ -490,6 +495,8 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 			if REACH.has(slot.action):
 				var gap: Vector2 = REACH[slot.action]
 				if distance < gap.x or distance > gap.y:
+					continue
+				if slot.action == Action.CHECK_HOOK and not bot.mobile():
 					continue
 				if slot.action in LEGS and not bot.can_kick():
 					continue

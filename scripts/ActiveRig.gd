@@ -51,7 +51,7 @@ var running := false
 var bracing_entry := false
 var short_entry := false
 # Upper arm pitch, forearm pitch and inward bearing in the pelvis frame.
-const RUN_GUARD := Vector3(.47, 2.68, .08)
+var run_exit := {}
 var shoulder_entry := 0.
 var head_sweep := 0.
 var entry_guard := 0.
@@ -130,6 +130,7 @@ var kicking: bool:
 	get:
 		return attacking and Punch.uses_leg(technique)
 var arm_roll := 0.
+var release_pose := Vector4.ZERO
 var airborne := 0.0
 var yielding := false
 var release_guard := 0.0
@@ -230,6 +231,17 @@ func ball_drive(
 func servo(joint: Generic6DOFJoint3D, relative: Basis, target: Basis, gain: float) -> void:
 	var error := (target * relative.inverse()).get_rotation_quaternion()
 	var command := -2.0 * gain * Vector3(error.x, error.y, error.z) * signf(error.w)
+	if (
+		attacking
+		and technique == Punch.LARIAT
+		and release_time >= 0.
+		and joint == shoulders.get(hand)
+	):
+		# Brake a long lever gradually after a glancing blow or a miss.
+		command = command.limit_length(10.)
+	if running and joint != waist and joint != neck:
+		# Limit arm and leg reversals at heel strike, leaving gaze and waist free.
+		command = command.limit_length(14.)
 	if kit and phase == Phase.RISING:
 		# Take up slack from the actual landing pose before loading the joints.
 		command = command.limit_length(4.6) * smoothstep(0., .34, phase_time)
@@ -242,6 +254,8 @@ func drive_waist(reach: float) -> void:
 	var twist := B.TWIST * reach - 0.105 * windup
 	if kit:
 		twist = Punch.twist(technique, hand == "R", reach, windup)
+		if attacking and technique == Punch.LARIAT:
+			twist += .36 * hip_drive + .12 * lariat_carry(reach)
 	elif low_target:
 		twist = -0.19 * reach - 0.105 * windup
 	twist += shoulder_drive * .105
@@ -1116,6 +1130,12 @@ func crouch() -> float:
 	return 1.0 - smoothstep(0.1, 1.05, standing_up)
 
 
+func lariat_carry(reach: float) -> float:
+	if connected or release_time < 0.:
+		return 0.
+	return smoothstep(0., .13, strike_time - release_time) * reach
+
+
 # Aim from the moving shoulder. The plan drives joints, never the glove transform.
 func box_arm(side: String, reach: float) -> void:
 	# The right foot is forward, so the right glove leads.
@@ -1133,7 +1153,9 @@ func box_arm(side: String, reach: float) -> void:
 		# Drive the elbow back opposite the lifted thigh. Keep the hinge in
 		# the sagittal plane instead of twisting the wrist around the chest.
 		var pump := sign_z * feet.pump if running else 0.
-		var pose := RUN_GUARD - Vector3(.89, 1.03, 0.) * pump
+		# The rear elbow passes the ribs while the opposite fist rises to
+		# the cheek. The elbow opens on the backswing and folds on the return.
+		var pose := Punch.Clips.pose(Punch.Clips.ARM_SWING, .5 - .5 * pump)
 		if lead:
 			pose = pose.lerp(Vector3(-.83, -.24, .06), shoulder_entry)
 		else:
@@ -1162,6 +1184,8 @@ func box_arm(side: String, reach: float) -> void:
 			pitch_bias += .022
 		var angle := atan2(offset.y, horizontal) + pitch_bias
 		var aim_yaw := clampf(atan2(-offset.z, offset.x), -.98, .98)
+		if technique == Punch.CHECK_HOOK:
+			aim_yaw += sign_z * maxf(0., kit.fist_width(int(lead)) - .167) * 3.5
 		if technique == Punch.HOOK:
 			# A wide glove needs an earlier turn inside the outside shoulder.
 			aim_yaw += sign_z * maxf(0., kit.fist_width(int(lead)) - .167) * 7.5
@@ -1174,26 +1198,28 @@ func box_arm(side: String, reach: float) -> void:
 			aim_yaw,
 			reach,
 			windup,
-			release_time >= 0.
+			release_time >= 0.,
+			smoothstep(0., Punch.draw(technique, lead), strike_time),
+			lariat_carry(reach) if technique == Punch.LARIAT else 0.
 		)
+		if release_time >= 0. and technique in Punch.CHAMBERED:
+			# A block can occur halfway along the arc. Blend from the actual
+			# last command instead of jumping to the fully extended return path.
+			pose = release_pose.lerp(pose, smoothstep(0., .064, strike_time - release_time))
 		upper = pose.x
 		lower = pose.x + pose.y
 		yaw = pose.z
 		arm_roll = pose.w
-		if technique == Punch.RUSH and release_time < 0.:
-			var ready := smoothstep(.0, .10, strike_time)
-			upper = lerpf(RUN_GUARD.x, upper, ready)
-			lower = lerpf(RUN_GUARD.y, lower, ready)
-			yaw = lerpf(RUN_GUARD.z * sign_z, yaw, ready)
 	elif attacking:
 		var cover := maxf(reach, windup)
+		if technique in Punch.CHAMBERED and release_time < 0.:
+			cover = smoothstep(0., Punch.draw(technique, hand == "R"), strike_time)
 		if technique == Punch.RUSH:
-			# The off hand stays in the same guard through launch, then eases back.
 			cover = maxf(cover, 1. - smoothstep(.0, .32, strike_time))
-			upper = lerpf(upper, RUN_GUARD.x, cover)
-			lower = lerpf(lower, RUN_GUARD.y, cover)
-			yaw = lerpf(yaw, sign_z * RUN_GUARD.z, cover)
-		elif low_target or technique == Punch.HOOK:
+			upper = lerpf(upper, .53, cover)
+			lower = lerpf(lower, 2.78, cover)
+			yaw = lerpf(yaw, sign_z * .12, cover)
+		elif low_target or technique in [Punch.HOOK, Punch.CHECK_HOOK]:
 			upper += .34 * cover
 			lower += .35 * cover
 			yaw += sign_z * .36 * cover
@@ -1201,6 +1227,12 @@ func box_arm(side: String, reach: float) -> void:
 			upper = lerpf(upper, .86, cover)
 			lower = lerpf(lower, 3.08, cover)
 			yaw = lerpf(yaw, sign_z * .42, cover)
+	if attacking and technique == Punch.RUSH:
+		var blend := smoothstep(0., .105 if side == hand else .16, strike_time)
+		var entry: Vector3 = run_exit[side]
+		upper = lerpf(entry.x, upper, blend)
+		lower = lerpf(entry.y, lower, blend)
+		yaw = lerpf(entry.z, yaw, blend)
 	if motion.active and not attacking:
 		var guard := sin(PI * motion.age / motion.duration)
 		upper += .55 * guard
@@ -1275,8 +1307,12 @@ func aim(reach: float) -> void:
 				targets["Torso"] -= .14 * reach
 		elif attacking and technique == Punch.SUPERMAN:
 			targets["Torso"] -= .15 * reach
+		elif attacking and technique == Punch.LARIAT:
+			targets["Torso"] -= .12 * windup + .075 * reach
 		elif attacking and technique == Punch.RUSH:
-			targets["Torso"] -= .09 * reach
+			targets["Torso"] -= (
+				.09 * reach + .29 * feet.sprint * (1. - smoothstep(0., .15, strike_time))
+			)
 		elif attacking and technique == Punch.RETREAT:
 			targets["Torso"] += .12 * windup
 	if motion.active:
@@ -1384,7 +1420,14 @@ func aim(reach: float) -> void:
 					minf(height, pelvis.position.y - B.ANKLE_Y - .032)
 				)
 			var lateral := feet.offset.y * sign_z + feet.transfer - feet.slip * B.DODGE_SHIFT
-			if attacking and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT]:
+			if attacking and technique == Punch.LARIAT:
+				# Sink onto the rear leg. The regular gait controls sole contact.
+				lateral += (.058 * reach - .04 * windup) * (1 if hand == "R" else -1)
+				height -= .042 * knee_load
+			if (
+				attacking
+				and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT, Punch.CHECK_HOOK]
+			):
 				lateral += (.044 * reach - .036 * windup) * (1 if hand == "R" else -1)
 			if feet.swing == sign_z:
 				height -= feet.lift
@@ -1405,6 +1448,22 @@ func aim(reach: float) -> void:
 					height += .046 * settle
 			if motion.active:
 				var split := motion.leg(sign_z)
+				if attacking and technique == Punch.SUPERMAN:
+					# Feint a knee on the punching side, then kick that leg
+					# back to counter the advancing shoulder in flight.
+					var same := front == (hand == "R")
+					var chamber := (
+						smoothstep(.04, .125, motion.age)
+						* (1. - smoothstep(.125, .225, motion.age))
+					)
+					var kickback := (
+						smoothstep(.12, .254, motion.age) * (1. - smoothstep(.28, .44, motion.age))
+					)
+					if same:
+						split.x += .14 * chamber - (.43 if front else .24) * kickback
+						split.y += .10 * chamber
+					else:
+						split.x += (.23 if not front else .035) * kickback
 				x += split.x
 				height -= split.y
 				lateral += split.z
@@ -1415,6 +1474,10 @@ func aim(reach: float) -> void:
 			thrust = .096
 		elif attacking and Punch.charge(technique):
 			thrust = .126
+		elif attacking and technique == Punch.LARIAT:
+			thrust = .116
+		elif attacking and technique == Punch.CHECK_HOOK:
+			thrust = .105
 		elif attacking and technique == Punch.RUSH:
 			thrust = .094
 		var dx := (
@@ -1566,6 +1629,13 @@ func begin_attack(
 		leg_drives[side][0].set("angular_limit_z/upper_angle", 2.22)
 		leg_drives[side][0].set("angular_limit_z/lower_angle", -2.22)
 	if kit:
+		if technique == Punch.RUSH:
+			# Capture the last commanded angles of both arms, including the
+			# trailing elbow. Either leg can be in front at takeoff.
+			for arm in ["L", "R"]:
+				run_exit[arm] = Vector3(
+					targets["Arm" + arm], targets["Fore" + arm], line.get(arm, 0.)
+				)
 		punch_point = (
 			pelvis.position
 			+ pelvis.basis * Vector3(1., .84 if high else (-.26 if low else .405), 0)
@@ -1609,10 +1679,7 @@ func can_hit() -> bool:
 		and extension > 0.0
 		and (
 			release_time < 0
-			or (
-				strike_time - release_time
-				<= (.15 if Punch.charge(technique) or technique == Punch.LARIAT else B.CONTACT_HOLD)
-			)
+			or (strike_time - release_time <= (.15 if Punch.charge(technique) else B.CONTACT_HOLD))
 		)
 	)
 
@@ -1641,6 +1708,11 @@ func contact_response(blocked: bool) -> void:
 func recoil() -> void:
 	if release_time < 0:
 		counter_window = B.COUNTER_WINDOW
+		if kit and not kicking and not Punch.charge(technique):
+			var upper: float = targets["Arm" + hand]
+			release_pose = Vector4(
+				upper, targets["Fore" + hand] - upper, line.get(hand, 0.), arm_roll
+			)
 		release_reach = extension
 		release_time = strike_time
 
@@ -1678,6 +1750,18 @@ func attack_motion(dt: float) -> float:
 		# Commit before contact. Moving off the line can make the punch miss.
 		var lead := punch_node.linear_velocity.limit_length(1.3) * .06
 		punch_point = to_local(punch_node.global_position + lead)
+	if (
+		technique == Punch.LARIAT
+		and not committed
+		and release_time < 0.
+		and strike_time > .144
+		and mobile()
+		and not yielding
+		and Motion.supported(self)
+	):
+		# Commit to the lane before the arm sweeps. Do not chase a sidestep.
+		committed = true
+		Motion.push(self, Vector2.RIGHT, .56 * step_rate, 0.)
 	if technique == Punch.RAM and not committed and release_time < 0. and Motion.supported(self):
 		committed = true
 		Motion.push(self, Vector2.RIGHT, B.RAM_SPEED * maxf(1., step_rate), .14)
@@ -1687,6 +1771,10 @@ func attack_motion(dt: float) -> float:
 		duration = kit.duration(int(hand == "R"))
 		if not low_target:
 			duration *= Punch.duration_scale(technique, hand == "R")
+			# The descending hand has to clear the guard before the elbow
+			# opens. Light drives still need time to rotate around the shoulder.
+			if technique == Punch.OVERHAND:
+				duration = maxf(duration, .218)
 	if kicking:
 		duration = .156 if Punch.jumping(technique) else B.KICK_EXTEND
 	elif technique == Punch.SUPERMAN:
@@ -1701,6 +1789,8 @@ func attack_motion(dt: float) -> float:
 		var frame := Punch.sample(technique, t / duration)
 		extension = clampf(frame.x, 0., 1.)
 		var drive := .45 if high_target or low_target else 1.
+		if technique == Punch.LARIAT:
+			drive = 1.
 		knee_load = frame.y * smoothstep(0., draw_time, strike_time) * drive
 		hip_drive = (frame.z - extension) * drive
 	if t >= duration:
@@ -1708,8 +1798,10 @@ func attack_motion(dt: float) -> float:
 	if release_time >= 0:
 		var pull := strike_time - release_time
 		var back := (B.JAB_RETURN if hand == "R" else B.CROSS_RETURN) if kit else B.RETURN
-		if kit and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT, Punch.LARIAT]:
+		if kit and technique in [Punch.HOOK, Punch.OVERHAND, Punch.UPPERCUT, Punch.CHECK_HOOK]:
 			back = .34
+		if technique == Punch.LARIAT:
+			back = .405 if connected else .49
 		if kicking:
 			back = B.KICK_RETURN
 		elif charge:

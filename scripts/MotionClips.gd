@@ -32,10 +32,20 @@ const RUN := [
 # Opposite shoulder and arm lead the knee. Endpoints meet on the next stride.
 const SPRINT := [
 	Vector4(0., -.19, .102, -1.),
-	Vector4(.25, -.98, .058, -.61),
-	Vector4(.49, -.48, -.046, .24),
-	Vector4(.78, .16, -.12, 1.),
+	Vector4(.25, -.98, .081, -.74),
+	Vector4(.49, -.48, -.039, .16),
+	Vector4(.81, .16, -.133, .985),
 	Vector4(1., 0., -.102, 1.)
+]
+
+# Phase from rear to front, upper arm pitch, absolute forearm pitch,
+# shoulder bearing mirrored for each hand. A negative bearing opens the lane.
+const ARM_SWING := [
+	Vector4(0., -.82, .91, .075),
+	Vector4(.24, -.24, 1.79, -.085),
+	Vector4(.49, .57, 2.69, -.17),
+	Vector4(.78, .97, 2.74, -.17),
+	Vector4(1., 1.26, 2.81, -.165)
 ]
 
 # Strike tracks: phase after the draw, reach, knee load, hip drive.
@@ -46,6 +56,14 @@ const STRAIGHT := [
 	Vector4(.24, .112, .90, .23),
 	Vector4(.57, .60, .39, .79),
 	Vector4(.84, .95, .08, .98),
+	Vector4(1., 1., 0., 1.)
+]
+# A longer shoulder-led arc. The boot takes load before the arm closes.
+const LARIAT := [
+	Vector4(0., 0., 1., .04),
+	Vector4(.23, .067, .83, .32),
+	Vector4(.48, .38, .38, .74),
+	Vector4(.77, .855, .12, .97),
 	Vector4(1., 1., 0., 1.)
 ]
 const ARC := [

@@ -466,6 +466,8 @@ func refresh() -> void:
 			hint.text = "Рывок с 1,38–2,08 м. Скорость, расход и пауза зависят от ног и массы сборки."
 		Program.Action.BOUNCE, Program.Action.CUT:
 			hint.text = "Нужны опора, свободное место и обе ноги. Все три рывка и прыжки используют общую паузу."
+		Program.Action.CHECK_HOOK:
+			hint.text = "Короткий боковой с 0,80–1,02 м. После удара робот смещается вбок, если есть место. Нужны обе ноги."
 		Program.Action.LARIAT:
 			hint.text = "Размашистый удар предплечьем на высоте шеи с 0,82–1,09 м. Противник может уйти под руку."
 		Program.Action.SUPERMAN, Program.Action.KNEE, Program.Action.FLYING_KICK:

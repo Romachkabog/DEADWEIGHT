@@ -278,8 +278,30 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 				bot.stride = 1.18
 			elif Punch.charge(bot.technique) and distance > .64:
 				bot.stride = .84
+			elif (
+				bot.technique == Punch.LARIAT
+				and bot.strike_time < .17
+				and distance > .85
+				and bot.mobile()
+			):
+				bot.stride = .61
 			elif bot.technique == Punch.STEP_JAB and distance > .96 and error < .22:
 				bot.stride = .85
+		elif bot.technique == Punch.CHECK_HOOK and bot.mobile():
+			# Turn off the opponent's line after the short counter, if there
+			# is room for the trailing foot. A miss still commits to the exit.
+			var side := 1. if bot.hand == "R" else -1.
+			if Rig.Motion.space(bot, Vector2(-.2, side).normalized()):
+				if (
+					not bot.committed
+					and Rig.Motion.supported(bot)
+					and not bot.yielding
+					and bot.stagger <= 0.
+				):
+					bot.committed = true
+					Rig.Motion.push(bot, Vector2(-.2, side).normalized(), 1.1 * bot.step_rate, 0.)
+				bot.sidestep = 1.05 * side
+				bot.stride = -.23
 		elif (
 			exiting
 			and not bot.kicking
@@ -487,6 +509,8 @@ func choose_technique(target: int, side: String, distance: float, high: bool, lo
 			return Punch.STRAIGHT
 		Action.RIBS:
 			return Punch.UPPERCUT
+		Action.CHECK_HOOK:
+			return Punch.CHECK_HOOK
 		Action.HOOK:
 			return Punch.HOOK
 		Action.UPPERCUT:
@@ -552,6 +576,7 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 			Action.LARIAT,
 			Action.SUPERMAN,
 			Action.HOOK,
+			Action.CHECK_HOOK,
 			Action.UPPERCUT,
 			Action.OVERHAND,
 			Action.JAB,
@@ -602,6 +627,16 @@ func launch(bot: Rig, other: Rig, target: int) -> void:
 	var gap := other.pelvis.global_position - bot.pelvis.global_position
 	var distance := gap.slide(Vector3.UP).length()
 	var kind := choose_technique(target, side, distance, high, low)
+	# A high counter in the pocket can finish outside the return line.
+	if (
+		target == Action.COUNTER
+		and high
+		and bot.mobile()
+		and distance >= .80
+		and distance <= .96
+		and previous_technique != Punch.CHECK_HOOK
+	):
+		kind = Punch.CHECK_HOOK
 	bot.sidestep = 0.
 	bot.stride = .85 if kind == Punch.STEP_JAB else 0.
 	if kind == Punch.RETREAT:

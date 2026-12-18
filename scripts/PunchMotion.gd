@@ -18,8 +18,13 @@ enum {
 	SUPERMAN,
 	KNEE,
 	LOW_KICK,
-	FLYING_KICK
+	FLYING_KICK,
+	CHECK_HOOK
 }
+
+# These strikes keep the loaded arm and the opposite guard in position
+# until the shoulder starts the stroke. They can recoil partway along an arc.
+const CHAMBERED := [LARIAT, HOOK, CHECK_HOOK, UPPERCUT, OVERHAND, SUPERMAN]
 
 
 static func uses_leg(kind: int) -> bool:
@@ -44,6 +49,8 @@ static func title(kind: int, side: String, low: bool) -> String:
 	match kind:
 		OVERHAND:
 			return "Оверхенд"
+		CHECK_HOOK:
+			return "Чек-хук"
 		HOOK:
 			return "Хук"
 		UPPERCUT:
@@ -75,6 +82,8 @@ static func title(kind: int, side: String, low: bool) -> String:
 
 static func draw(kind: int, lead: bool) -> float:
 	match kind:
+		CHECK_HOOK:
+			return .126
 		HOOK:
 			return .185
 		UPPERCUT:
@@ -96,7 +105,7 @@ static func draw(kind: int, lead: bool) -> float:
 		LOW_KICK:
 			return .208
 		LARIAT:
-			return .235
+			return .258
 		SUPERMAN, KNEE, FLYING_KICK:
 			return .153
 	return B.JAB_DRAW if lead else B.CROSS_DRAW
@@ -109,6 +118,10 @@ static func duration_scale(kind: int, lead: bool) -> float:
 			return .88 if lead else .76
 		RUSH:
 			return .98 if lead else .86
+		LARIAT:
+			return 1.26 if lead else 1.08
+		CHECK_HOOK:
+			return 1.07 if lead else .92
 		HOOK, OVERHAND:
 			return 1.24 if lead else 1.05
 		UPPERCUT:
@@ -118,7 +131,9 @@ static func duration_scale(kind: int, lead: bool) -> float:
 
 static func sample(kind: int, t: float) -> Vector3:
 	match kind:
-		OVERHAND, HOOK, LARIAT:
+		LARIAT:
+			return Clips.pose(Clips.LARIAT, t)
+		OVERHAND, HOOK, CHECK_HOOK:
 			return Clips.pose(Clips.ARC, t)
 		UPPERCUT:
 			return Clips.pose(Clips.RISING, t)
@@ -135,7 +150,9 @@ static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 		LOW_KICK:
 			return -.26 * drive + .12 * load
 		LARIAT:
-			return .71 * drive - .38 * load
+			return .63 * drive - .31 * load
+		CHECK_HOOK:
+			return .56 * drive - .19 * load
 		SUPERMAN:
 			return .56 * drive - .32 * load
 		RETREAT:
@@ -162,7 +179,9 @@ static func pose(
 	bearing: float,
 	reach: float,
 	load: float,
-	returning: bool
+	returning: bool,
+	chambered: float,
+	carry: float
 ) -> Vector4:
 	var side := 1. if lead else -1.
 	var rest := .245 if lead else .06
@@ -171,49 +190,61 @@ static func pose(
 	var arc := sin(reach * PI)
 	var lift := PI * .5 + angle
 	if kind == LARIAT:
-		# Open across the ropes with a bent arm, then sweep at collar height.
-		var open := Vector4(1.44, .50, -1.24 * side, 1.05 * side)
-		var across := Vector4(lift - .10, .23, bearing + .54 * side, 1.21 * side)
+		# Unfold outside the shoulder, sweep through the collar and fold
+		# below the line on the way back. Only a miss carries past the mark.
+		var open := Vector4(1.75, .68, -.83 * side, .38 * side)
+		var across := Vector4(lift - .17, .38, bearing + .31 * side, .79 * side)
 		if returning:
-			return guard.lerp(across, reach)
-		var swing := guard.lerp(open, minf(1., load + reach)).lerp(
-			across, smoothstep(.09, 1., reach)
-		)
-		swing.x += .18 * arc
+			var fold := guard.lerp(across, reach)
+			fold.z += side * .22 * carry
+			fold.x -= .20 * arc + .12 * carry
+			fold.y += .32 * arc + .30 * carry
+			return fold
+		var swing := guard.lerp(open, chambered)
+		swing.y -= .33 * sin(chambered * PI)
+		swing = swing.lerp(across, smoothstep(.03, 1., reach))
+		swing.x += .22 * arc
 		return swing
 	if kind == SUPERMAN:
-		var ready := Vector4(.41, 2.28, -.22 * side, .11 * side)
+		var ready := Vector4(.19, 2.40, -.17 * side, .06 * side)
 		var finish := Vector4(lift - .14, .11, bearing + .05 * side, .16 * side)
 		if returning:
 			return guard.lerp(finish, reach)
-		var punch := guard.lerp(ready, clampf(load + reach, 0., 1.)).lerp(finish, reach)
+		var punch := guard.lerp(ready, chambered).lerp(finish, reach)
+		punch.y += .17 * arc
 		punch.x += .29 * arc
 		return punch
-	if kind == HOOK:
-		var chamber := Vector4(1.58, 1.70, -1.03 * side, 1.07 * side)
+	if kind == HOOK or kind == CHECK_HOOK:
+		var chamber := Vector4(1.58, 1.68, -.94 * side, 1.07 * side)
 		var sweep := Vector4(lift - .22, .89, bearing - .31 * side, 1.14 * side)
+		if kind == CHECK_HOOK:
+			chamber = Vector4(1.49, 1.63, -.88 * side, 1.04 * side)
+			sweep = Vector4(lift - .22, .70, bearing - .30 * side, 1.15 * side)
 		if returning:
 			return guard.lerp(sweep, reach)
-		var punch := guard.lerp(chamber, clampf(load + reach, 0., 1.)).lerp(sweep, reach)
-		punch.z -= side * .39 * arc
-		punch.x += .20 * arc
+		var punch := guard.lerp(chamber, chambered).lerp(sweep, reach)
+		punch.z -= side * (.33 if kind == CHECK_HOOK else .26) * arc
+		punch.x += .24 * arc
 		return punch
 	if kind == UPPERCUT:
 		var scoop := Vector4(.13, 1.84, .24 * side, .10 * side)
 		var finish := Vector4(lift - .33, .85, bearing + .085 * side, 0.)
 		if returning:
 			return guard.lerp(finish, reach)
-		var punch := guard.lerp(scoop, clampf(load + reach, 0., 1.)).lerp(finish, reach)
+		var punch := guard.lerp(scoop, chambered).lerp(finish, reach)
 		punch.x += arc * (.065 if high else -.075)
 		punch.y += .16 * arc
 		return punch
 	if kind == OVERHAND:
-		var chamber := Vector4(.89, 2.21, -.47 * side, .48 * side)
-		var finish := Vector4(lift - .275, .29, bearing + .12 * side, .24 * side)
+		var chamber := Vector4(.86, 2.18, -.47 * side, .48 * side)
+		var finish := Vector4(
+			lift - .275, .29, bearing + (.049 if lead else .12) * side, .24 * side
+		)
 		if returning:
 			return guard.lerp(finish, reach)
-		var punch := guard.lerp(chamber, clampf(load + reach, 0., 1.)).lerp(finish, reach)
-		punch.x += .59 * arc
+		var punch := guard.lerp(chamber, chambered).lerp(finish, reach)
+		punch.x += (.62 - .16 * reach) * arc
+		punch.y -= .19 * arc
 		punch.z -= side * .25 * arc
 		return punch
 	if kind == RETREAT:
@@ -223,6 +254,7 @@ static func pose(
 		if not returning:
 			punch.x += .44 * arc
 			punch.y -= .21 * arc
+			punch.z += .065 * side * arc
 		return punch
 	# Lead with the upper arm. Unfold the elbow after the shoulder has moved.
 	var flex := lerpf(guard.y, .105, smoothstep(.145, .97, reach))

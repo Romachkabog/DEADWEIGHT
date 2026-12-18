@@ -107,7 +107,13 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
 		if (
 			attacker.technique
-			in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT, Rig.Punch.LARIAT]
+			in [
+				Rig.Punch.HOOK,
+				Rig.Punch.CHECK_HOOK,
+				Rig.Punch.OVERHAND,
+				Rig.Punch.UPPERCUT,
+				Rig.Punch.LARIAT
+			]
 		):
 			factor = B.ARC_DRIVE
 		if kick:
