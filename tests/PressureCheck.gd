@@ -33,7 +33,14 @@ func go() -> void:
 					if stage.judge.phase != stage.Phase.FIGHT:
 						continue
 					var a = stage.bots[side]
-					if a.running and a.upright() and not a.yielding and a.hp.ArmR and a.hp.ArmL:
+					if (
+						a.running
+						and not a.short_entry
+						and a.upright()
+						and not a.yielding
+						and a.hp.ArmR
+						and a.hp.ArmL
+					):
 						frames += 1
 						# Six centimetres below the shoulder pivots. Count both gloves low.
 						if (

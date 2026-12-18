@@ -25,9 +25,13 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		return false
 	head_attack = Rig.Punch.uses_head(attacker.technique)
 	kick = attacker.kicking
-	var striker: RigidBody3D = attacker.get_node(
-		"Head" if head_attack else ("Foot" if kick else "Fore") + attacker.hand
-	)
+	var ram := attacker.technique == Rig.Punch.RAM
+	var knee := attacker.technique == Rig.Punch.KNEE
+	var lariat := attacker.technique == Rig.Punch.LARIAT
+	var link := "Arm" if ram else ("Foot" if kick else "Fore")
+	if knee:
+		link = "Thigh"
+	var striker: RigidBody3D = attacker.get_node("Head" if head_attack else link + attacker.hand)
 	var state := PhysicsServer3D.body_get_direct_state(striker.get_rid())
 	var totals := {}
 	var contacts := {}
@@ -39,7 +43,16 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		var part := defender.hit_zone(body)
 		if part == &"":
 			continue
-		if not head_attack and not kick:
+		if ram:
+			if (
+				state.get_contact_local_normal(i).dot(attacker.pelvis.global_basis.x) > -.25
+				or striker.to_local(state.get_contact_local_position(i)).y < .035
+			):
+				continue
+		elif knee:
+			if striker.to_local(state.get_contact_local_position(i)).y > -Rig.B.SEGMENT * .26:
+				continue
+		elif not lariat and not head_attack and not kick:
 			var owner_id := striker.shape_find_owner(state.get_contact_local_shape(i))
 			if striker.shape_owner_get_owner(owner_id).name != &"Glove":
 				continue
@@ -67,6 +80,9 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		if attacker.dueling and kick
 		else (B.MIN_HAND_CONTACT if attacker.dueling and not head_attack else B.MIN_IMPULSE)
 	)
+	if ram:
+		# The shoulder has to drive through the surface, never score a sliding brush.
+		threshold = B.MIN_HAND_CONTACT * clampf(sqrt(attacker.total_mass / 114.), .85, 1.2)
 	for part in totals:
 		if totals[part] > impulse and totals[part] >= threshold:
 			zone = part
@@ -89,17 +105,22 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	# Releasing trapped arms switches off their drives, not the neck servo.
 	if attacker.dueling and attacker.kit and (head_attack or not attacker.yielding):
 		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
-		if attacker.technique in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT]:
+		if (
+			attacker.technique
+			in [Rig.Punch.HOOK, Rig.Punch.OVERHAND, Rig.Punch.UPPERCUT, Rig.Punch.LARIAT]
+		):
 			factor = B.ARC_DRIVE
 		if kick:
 			factor = B.KICK_DRIVE
+		elif ram:
+			factor = B.RAM_DRIVE
 		elif head_attack:
-			factor = B.RAM_DRIVE if attacker.technique == Rig.Punch.RAM else B.HEAD_DRIVE
+			factor = B.HEAD_DRIVE
 		elif attacker.technique == Rig.Punch.RETREAT:
 			factor = .86
-		elif attacker.technique == Rig.Punch.RUSH:
+		elif attacker.technique in [Rig.Punch.RUSH, Rig.Punch.SUPERMAN]:
 			factor = B.CROSS_DRIVE
-		if not head_attack and not kick and not blocked and zone != &"Head":
+		if not ram and not head_attack and not kick and not blocked and zone != &"Head":
 			factor += B.BODY_DRIVE
 		# Jolt reports the normal pointing into the striking part. Push back along it.
 		var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_zone)

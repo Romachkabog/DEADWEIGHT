@@ -21,20 +21,21 @@ const CUT := [
 ]
 const RUN := [
 	Vector4(0., 0., 0., .016),
-	Vector4(.14, .018, .090, .037),
-	Vector4(.33, .145, .218, .026),
-	Vector4(.55, .55, .242, .004),
-	Vector4(.75, .922, .119, .006),
-	Vector4(.9, 1.015, .039, .036),
-	Vector4(1., 1., 0., .068)
+	Vector4(.14, -.042, .119, .041),
+	Vector4(.34, .16, .374, .018),
+	Vector4(.53, .63, .32, .002),
+	Vector4(.74, .98, .125, .005),
+	Vector4(.90, 1.04, .048, .044),
+	Vector4(1., 1., 0., .070)
 ]
-# Normalized time, heel pitch and hip counterrotation.
+# Heel folds under the hip, then the foot reaches and sweeps back.
+# Opposite shoulder and arm lead the knee. Endpoints meet on the next stride.
 const SPRINT := [
-	Vector4(0., -.18, -.07, 0.),
-	Vector4(.25, -.61, -.08, 0.),
-	Vector4(.54, -.27, .02, 0.),
-	Vector4(.81, .125, .09, 0.),
-	Vector4(1., 0., .07, 0.)
+	Vector4(0., -.19, .102, -1.),
+	Vector4(.25, -.98, .058, -.61),
+	Vector4(.49, -.48, -.046, .24),
+	Vector4(.78, .16, -.12, 1.),
+	Vector4(1., 0., -.102, 1.)
 ]
 
 # Strike tracks: phase after the draw, reach, knee load, hip drive.

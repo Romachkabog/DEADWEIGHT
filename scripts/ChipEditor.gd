@@ -462,6 +462,20 @@ func refresh() -> void:
 	if slot.sensor in [Program.Sensor.LANDED, Program.Sensor.MISSED, Program.Sensor.BLOCKED]:
 		hint.text = "Робот помнит результат последнего удара 2,5 с или до начала следующей атаки."
 	match slot.action:
+		Program.Action.DASH:
+			hint.text = "Рывок с 1,38–2,08 м. Скорость, расход и пауза зависят от ног и массы сборки."
+		Program.Action.BOUNCE, Program.Action.CUT:
+			hint.text = "Нужны опора, свободное место и обе ноги. Все три рывка и прыжки используют общую паузу."
+		Program.Action.LARIAT:
+			hint.text = "Размашистый удар предплечьем на высоте шеи с 0,82–1,09 м. Противник может уйти под руку."
+		Program.Action.SUPERMAN, Program.Action.KNEE, Program.Action.FLYING_KICK:
+			var gap: Vector2 = Program.REACH[slot.action]
+			hint.text = (
+				"Прыжок с %.2f–%.2f м. Отталкивание от настила, расход 36 стамины. В воздухе нельзя сменить курс."
+				% [gap.x, gap.y]
+			)
+		Program.Action.LOW_KICK:
+			hint.text = "Боковой удар по опоре с 0,95–1,22 м. На замахе правая нога открыта."
 		Program.Action.KICK:
 			hint.text = "Нужны обе ноги и дистанция 0,94–1,16 м. Запас стамины от 47, расход 32. Сильный удар в корпус сбивает с ног."
 		Program.Action.RUSH, Program.Action.RAM:
@@ -500,7 +514,8 @@ func refresh() -> void:
 		slot.enabled
 		and slot.action in Program.ATTACKS
 		and slot.action not in Program.RUNS
-		and slot.action != Program.Action.KICK
+		and slot.action not in Program.LEGS
+		and slot.action not in Program.JUMPS
 		and slot.sensor == Program.Sensor.FAR
 		and slot.link != Program.Link.ANY
 	):

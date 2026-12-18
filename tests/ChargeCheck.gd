@@ -50,6 +50,9 @@ func exercise(profile: int, action: int, kind: int, distance: float) -> void:
 	var hit := Hit.new()
 	var reach := 0.
 	var back := 0.
+	var elbow_flare := 0.
+	var arm_turn := 0.
+	var previous := {}
 	var name := "%s, profile %d" % [Program.ACTIONS[action], profile]
 	ai.decide(a, b, DT)
 	check(ai.active_slot == 17, "Chip failed to start " + name)
@@ -63,6 +66,18 @@ func exercise(profile: int, action: int, kind: int, distance: float) -> void:
 		back = minf(back, travel)
 		if a.running:
 			check(not a.can_hit(), "Premature run contact")
+			# A glove can stay high while its elbow swings out. Measure the actual
+			# joint under physics, relative to the moving chest, on both sides.
+			for side in ["L", "R"]:
+				var arm: RigidBody3D = a.get_node("Arm" + side)
+				var elbow := arm.to_global(Vector3.DOWN * Rig.B.UPPER_ARM * .5)
+				elbow_flare = maxf(
+					elbow_flare, absf(a.torso.to_local(elbow).z) - a.kit.shoulder_span()
+				)
+				var rotation := (a.torso.basis.inverse() * arm.basis).get_rotation_quaternion()
+				if previous.has(side):
+					arm_turn = maxf(arm_turn, rotation.angle_to(previous[side]))
+				previous[side] = rotation
 		if not hit.resolved and hit.sample(a, b):
 			reach = travel
 			check(a.technique == kind, "Wrong motion for " + name)
@@ -71,8 +86,21 @@ func exercise(profile: int, action: int, kind: int, distance: float) -> void:
 				"Missing contact or drive"
 			)
 			var head := Punch.uses_head(kind)
+			if head:
+				for side in ["R", "L"]:
+					var glove: Node3D = a.get_node("Fore" + side + "/Glove")
+					var gap := a.pelvis.to_local(glove.global_position)
+					check(
+						gap.x < -.04 and gap.y < .44,
+						"Hands did not sweep behind the headbutt for " + name
+					)
+			if kind == Punch.RAM:
+				check(hit.source.to_local(hit.impact).y >= .035, "Ram struck with the elbow")
 			check(
-				hit.source == a.get_node("Head" if head else "ForeR"),
+				(
+					hit.source
+					== a.get_node("Head" if head else ("ArmR" if kind == Punch.RAM else "ForeR"))
+				),
 				"Incorrect source for " + name
 			)
 			hit.resolve(a, b)
@@ -86,6 +114,14 @@ func exercise(profile: int, action: int, kind: int, distance: float) -> void:
 	check(not a.running and not a.attacking, "Stalled motion for " + name)
 	if action in Program.RUNS:
 		check(reach > .36, "Missing run-up for " + name)
+		print(
+			(
+				"Elbow flare %.2f cm / max rotation %.2f degrees per tick"
+				% [100. * elbow_flare, rad_to_deg(arm_turn)]
+			)
+		)
+		check(elbow_flare < .105, "Flared elbow on entry for " + name)
+		check(arm_turn < deg_to_rad(8.), "Abrupt shoulder turn on entry for " + name)
 	if action == Action.RETREAT:
 		check(back < -.055 and reach < 0., "Missing backward step for " + name)
 	print(
@@ -113,8 +149,10 @@ func restrictions() -> void:
 	b.position.z = 1.5
 	ai.decide(a, b, DT)
 	check(not a.running and not a.attacking and b.hp == hp, "Missed lane did not cancel ram")
+	a.faults[&"ArmR"] = true
+	check(plan.choose(a, b, 1.55, true) != 17, "Broken shoulder ram")
+	a.faults.clear()
 	a.hp.Head = 1
-	check(plan.choose(a, b, 1.55, true) != 17, "Broken helmet ram")
 	plan.slots[17].action = Action.HEADBUTT
 	check(plan.choose(a, b, .88, true) != 17, "Broken helmet headbutt")
 	plan.slots[17].action = Action.RETREAT

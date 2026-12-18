@@ -56,7 +56,15 @@ enum Action {
 	HEADBUTT,
 	RAM,
 	COUNTER,
-	KICK
+	KICK,
+	DASH,
+	BOUNCE,
+	CUT,
+	LARIAT,
+	SUPERMAN,
+	KNEE,
+	LOW_KICK,
+	FLYING_KICK
 }
 enum Link { SINGLE, ALL, ANY, UNLESS }
 const ATTACKS := [
@@ -75,9 +83,32 @@ const ATTACKS := [
 	Action.HEADBUTT,
 	Action.RAM,
 	Action.COUNTER,
-	Action.KICK
+	Action.KICK,
+	Action.LARIAT,
+	Action.SUPERMAN,
+	Action.KNEE,
+	Action.LOW_KICK,
+	Action.FLYING_KICK
 ]
-const DEFENSE := [Action.BLOCK, Action.COVER_HIGH, Action.COVER_LOW, Action.BACK, Action.SLIP]
+const JUMPS := [Action.SUPERMAN, Action.KNEE, Action.FLYING_KICK]
+const LEGS := [Action.KICK, Action.LOW_KICK, Action.KNEE, Action.FLYING_KICK]
+const BURSTS := [Action.DASH, Action.BOUNCE, Action.CUT]
+const REACH := {
+	Action.LARIAT: Vector2(.82, 1.09),
+	Action.SUPERMAN: Vector2(1.24, 1.61),
+	Action.KNEE: Vector2(1.04, 1.25),
+	Action.LOW_KICK: Vector2(.95, 1.22),
+	Action.FLYING_KICK: Vector2(1.35, 1.72)
+}
+const DEFENSE := [
+	Action.BLOCK,
+	Action.COVER_HIGH,
+	Action.COVER_LOW,
+	Action.BACK,
+	Action.SLIP,
+	Action.BOUNCE,
+	Action.CUT
+]
 const RUNS := [Action.RUSH, Action.RAM]
 const PERCENT := [
 	Sensor.TIRED, Sensor.HEAD, Sensor.TORSO, Sensor.FOE_TIRED, Sensor.MY_HEAD, Sensor.MY_TORSO
@@ -132,22 +163,62 @@ const ACTIONS := [
 	"Удар с разбега",
 	"Прямой на отходе",
 	"Удар головой",
-	"Таран с разбега",
+	"Таран плечом",
 	"Ответный удар",
-	"Ногой в корпус"
+	"Ногой в корпус",
+	"Рывок вперёд",
+	"Отскок назад",
+	"Уход вбок",
+	"Лариат",
+	"Супермен",
+	"Колено в прыжке",
+	"Лоу-кик",
+	"Ногой в прыжке"
 ]
 const SENSOR_MHZ := [2, 4, 4, 12, 10, 11, 5, 8, 8, 9, 7, 14, 14, 11, 11, 4, 6, 4, 5, 4, 5, 5, 6, 8]
 const ACTION_MHZ := [
-	18, 10, 8, 14, 9, 7, 6, 5, 14, 15, 13, 8, 11, 14, 7, 7, 8, 8, 13, 16, 11, 13, 18, 14, 17
+	18,
+	10,
+	8,
+	14,
+	9,
+	7,
+	6,
+	5,
+	14,
+	15,
+	13,
+	8,
+	11,
+	14,
+	7,
+	7,
+	8,
+	8,
+	13,
+	16,
+	11,
+	13,
+	18,
+	14,
+	17,
+	10,
+	11,
+	13,
+	14,
+	18,
+	19,
+	14,
+	21
 ]
 const PRESETS := ["Баланс", "Натиск", "Контратака", "Тяжёлый пресс", "На дистанции", "По опорам"]
 const DESCRIPTIONS := [
 	"Ставит блок, бережёт энергию и бьёт по ногам под защитой.",
-	"Начинает с разбега. Давит на корпус и перехватывает атаки блоком.",
-	"Защищается и отвечает в момент возврата руки. На сближении встречает прямым.",
-	"Идёт на таран. Вблизи бьёт головой, на средней дистанции атакует корпус.",
-	"Встречает соперника длинным прямым на отходе и меняет угол атаки.",
-	"Бьёт ногой в корпус, атакует опоры и добивает уставшего соперника в голову."
+	"С разбега давит на корпус. На средней дистанции бьёт кулаком в прыжке.",
+	"Уходит вбок от разбега и бьёт в ответ. Может встретить коленом в прыжке.",
+	"Таран плечом, лариат предплечьем и удар головой вблизи.",
+	"Отскакивает от атак, меняет угол у канатов и врывается с прямым.",
+	"Удар ногой в прыжке, лоу-кик и прямой удар ногой в корпус."
 ]
 const PAGE_SIZE := 6
 const SIZE := 18
@@ -199,46 +270,44 @@ func _init(preset := 0) -> void:
 		1:
 			slots = [
 				rule(Sensor.RETURNING, Action.HEAD, 95),
-				rule(Sensor.FOE_TIRED, Action.HEAD, 90),
+				rule(Sensor.FAR, Action.SUPERMAN, 68, true, Link.SINGLE, Sensor.ALWAYS, 40, 47),
 				rule(Sensor.ATTACK, Action.BLOCK, 72, true, Link.SINGLE, Sensor.ALWAYS, 40, 22),
 				rule(Sensor.NEAR, Action.BODY, 55),
 				rule(Sensor.FAR, Action.RUSH, 65, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
-				rule(Sensor.HIGH_GUARD, Action.KICK, 87, true, Link.ANY, Sensor.NEAR, 40, 40)
+				rule(Sensor.ALWAYS, Action.KICK, 87, true, Link.SINGLE, Sensor.ALWAYS, 40, 40)
 			]
 		2:
 			slots = [
 				rule(Sensor.ATTACK, Action.BLOCK, 98),
-				rule(
-					Sensor.RETURNING, Action.COUNTER, 96, true, Link.SINGLE, Sensor.ALWAYS, 40, 17
-				),
-				rule(Sensor.TIRED, Action.REST, 80, false, Link.SINGLE, Sensor.ALWAYS, 32),
-				rule(Sensor.INSIDE, Action.RETREAT, 58, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
-				rule(Sensor.NEAR, Action.ADAPT, 25),
+				rule(Sensor.ALWAYS, Action.COUNTER, 96, true, Link.SINGLE, Sensor.ALWAYS, 40, 25),
+				rule(Sensor.CHARGING, Action.KNEE, 100, true, Link.SINGLE, Sensor.ALWAYS, 40, 43),
+				rule(Sensor.CHARGING, Action.CUT, 99, true, Link.SINGLE, Sensor.ALWAYS, 40, 32),
+				rule(Sensor.NEAR, Action.JAB, 25, true, Link.SINGLE, Sensor.ALWAYS, 40, 10),
 				rule(Sensor.LOW, Action.COVER_LOW, 100, true, Link.SINGLE, Sensor.ALWAYS, 40, 31)
 			]
 		3:
 			slots = [
 				rule(Sensor.INSIDE, Action.HEADBUTT, 86, true, Link.SINGLE, Sensor.ALWAYS, 40, 42),
-				rule(Sensor.RETURNING, Action.HEAD, 88, true, Link.SINGLE, Sensor.ALWAYS, 40, 20),
+				rule(Sensor.NEAR, Action.LARIAT, 78, true, Link.SINGLE, Sensor.ALWAYS, 40, 36),
 				rule(Sensor.HIGH, Action.COVER_HIGH, 89),
 				rule(Sensor.NEAR, Action.BODY, 70),
-				rule(Sensor.FAR, Action.RAM, 60, true, Link.UNLESS, Sensor.CHARGING, 40, 50),
+				rule(Sensor.FAR, Action.RAM, 60, true, Link.SINGLE, Sensor.ALWAYS, 40, 50),
 				rule(Sensor.LOW, Action.COVER_LOW, 89, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
 			]
 		4:
 			slots = [
-				rule(Sensor.NEAR, Action.RETREAT, 68, true, Link.SINGLE, Sensor.ALWAYS, 40, 23),
-				rule(Sensor.RETURNING, Action.COUNTER, 90),
-				rule(Sensor.TIRED, Action.REST, 85, true, Link.SINGLE, Sensor.ALWAYS, 32),
-				rule(Sensor.ATTACK, Action.BLOCK, 93),
+				rule(Sensor.INSIDE, Action.RETREAT, 68, true, Link.SINGLE, Sensor.ALWAYS, 40, 23),
+				rule(Sensor.ALWAYS, Action.COUNTER, 90, true, Link.SINGLE, Sensor.ALWAYS, 40, 22),
+				rule(Sensor.FAR, Action.DASH, 54, true, Link.SINGLE, Sensor.ALWAYS, 40, 44),
+				rule(Sensor.ATTACK, Action.BOUNCE, 95, true, Link.SINGLE, Sensor.ALWAYS, 40, 30),
 				rule(Sensor.NEAR, Action.ADAPT, 40),
-				rule(Sensor.CHARGING, Action.RIGHT, 96, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
+				rule(Sensor.CHARGING, Action.CUT, 96, true, Link.ANY, Sensor.ROPES, 40, 26)
 			]
 		5:
 			slots = [
 				rule(Sensor.ATTACK, Action.BLOCK, 90),
-				rule(Sensor.FOE_TIRED, Action.HEAD, 85),
-				rule(Sensor.TIRED, Action.REST, 80),
+				rule(Sensor.FAR, Action.FLYING_KICK, 78, true, Link.SINGLE, Sensor.ALWAYS, 40, 49),
+				rule(Sensor.ALWAYS, Action.LOW_KICK, 72, true, Link.SINGLE, Sensor.ALWAYS, 40, 31),
 				rule(Sensor.NEAR, Action.LEGS, 70, true, Link.SINGLE, Sensor.ALWAYS, 40, 24),
 				rule(Sensor.ALWAYS, Action.KICK, 74, true, Link.SINGLE, Sensor.ALWAYS, 40, 45),
 				rule(Sensor.LOW, Action.COVER_LOW, 95, true, Link.SINGLE, Sensor.ALWAYS, 40, 18)
@@ -385,15 +454,56 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 			continue
 		if not triggered(slot, bot, foe, distance):
 			continue
+		if slot.action in BURSTS:
+			if not bot.motion.available(bot):
+				continue
+			match slot.action:
+				Action.DASH:
+					if (
+						not can_strike
+						or distance < 1.38
+						or distance > 2.08
+						or not Rig.Motion.space(bot, Vector2.RIGHT)
+					):
+						continue
+				Action.BOUNCE:
+					if distance > 1.32 or not Rig.Motion.space(bot, Vector2.LEFT):
+						continue
+				Action.CUT:
+					if (
+						distance > 1.66
+						or not (
+							Rig.Motion.space(bot, Vector2(-.2, 1.).normalized())
+							or Rig.Motion.space(bot, Vector2(-.2, -1.).normalized())
+						)
+					):
+						continue
 		if slot.action in ATTACKS:
 			if not can_strike:
 				continue
 			if (
-				slot.action not in [Action.KICK, Action.RAM, Action.HEADBUTT]
+				slot.action not in LEGS
+				and slot.action != Action.HEADBUTT
 				and not (bot.working(&"ArmL") or bot.working(&"ArmR"))
 			):
 				continue
-			if slot.action == Action.KICK:
+			if REACH.has(slot.action):
+				var gap: Vector2 = REACH[slot.action]
+				if distance < gap.x or distance > gap.y:
+					continue
+				if slot.action in LEGS and not bot.can_kick():
+					continue
+				if (
+					slot.action in JUMPS
+					and (
+						not bot.motion.available(bot, true)
+						or not Rig.Motion.space(bot, Vector2.RIGHT)
+					)
+				):
+					continue
+				if slot.action == Action.LOW_KICK and bot.stamina < B.KICK_COST + B.OVERHEAT:
+					continue
+			elif slot.action == Action.KICK:
 				if (
 					distance < B.KICK_MIN
 					or distance > B.KICK_RANGE
@@ -403,6 +513,8 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 					continue
 			elif slot.action in RUNS:
 				if not bot.mobile() or distance < B.RUN_START or distance > B.RUN_RANGE:
+					continue
+				if slot.action == Action.RAM and not bot.working(&"ArmR"):
 					continue
 				var cost := B.HEAD_COST
 				if slot.action == Action.RUSH:
@@ -423,7 +535,7 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 			elif distance > B.ATTACK_DISTANCE or distance < B.RETREAT_DISTANCE:
 				continue
 			if (
-				slot.action in [Action.RAM, Action.HEADBUTT]
+				slot.action == Action.HEADBUTT
 				and bot.hp.Head < bot.capacity.Head * B.MIN_HEAD_RATIO
 			):
 				continue

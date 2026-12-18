@@ -3,10 +3,38 @@ extends RefCounted
 const Clips = preload("res://scripts/MotionClips.gd")
 const B = preload("res://scripts/BalanceConfig.gd")
 
-enum { STRAIGHT, OVERHAND, HOOK, UPPERCUT, STEP_JAB, RUSH, RETREAT, HEADBUTT, RAM, KICK }
+enum {
+	STRAIGHT,
+	OVERHAND,
+	HOOK,
+	UPPERCUT,
+	STEP_JAB,
+	RUSH,
+	RETREAT,
+	HEADBUTT,
+	RAM,
+	KICK,
+	LARIAT,
+	SUPERMAN,
+	KNEE,
+	LOW_KICK,
+	FLYING_KICK
+}
+
+
+static func uses_leg(kind: int) -> bool:
+	return kind in [KICK, KNEE, LOW_KICK, FLYING_KICK]
+
+
+static func jumping(kind: int) -> bool:
+	return kind in [SUPERMAN, KNEE, FLYING_KICK]
 
 
 static func uses_head(kind: int) -> bool:
+	return kind == HEADBUTT
+
+
+static func charge(kind: int) -> bool:
 	return kind in [HEADBUTT, RAM]
 
 
@@ -29,9 +57,19 @@ static func title(kind: int, side: String, low: bool) -> String:
 		HEADBUTT:
 			return "Удар головой"
 		RAM:
-			return "Таран"
+			return "Таран плечом"
 		KICK:
 			return "Удар ногой"
+		LARIAT:
+			return "Лариат"
+		SUPERMAN:
+			return "Супермен"
+		KNEE:
+			return "Колено в прыжке"
+		LOW_KICK:
+			return "Лоу-кик"
+		FLYING_KICK:
+			return "Прыжковый удар"
 	return "Джеб" if side == "R" else "Кросс"
 
 
@@ -55,6 +93,12 @@ static func draw(kind: int, lead: bool) -> float:
 			return .072
 		KICK:
 			return B.KICK_DRAW
+		LOW_KICK:
+			return .208
+		LARIAT:
+			return .235
+		SUPERMAN, KNEE, FLYING_KICK:
+			return .153
 	return B.JAB_DRAW if lead else B.CROSS_DRAW
 
 
@@ -74,7 +118,7 @@ static func duration_scale(kind: int, lead: bool) -> float:
 
 static func sample(kind: int, t: float) -> Vector3:
 	match kind:
-		OVERHAND, HOOK:
+		OVERHAND, HOOK, LARIAT:
 			return Clips.pose(Clips.ARC, t)
 		UPPERCUT:
 			return Clips.pose(Clips.RISING, t)
@@ -86,8 +130,14 @@ static func sample(kind: int, t: float) -> Vector3:
 static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 	var drive := smoothstep(0., .75, reach)
 	match kind:
-		HEADBUTT, RAM, KICK:
+		HEADBUTT, RAM, KICK, KNEE, FLYING_KICK:
 			return 0.
+		LOW_KICK:
+			return -.26 * drive + .12 * load
+		LARIAT:
+			return .71 * drive - .38 * load
+		SUPERMAN:
+			return .56 * drive - .32 * load
 		RETREAT:
 			return .48 * drive - .04 * load
 		RUSH:
@@ -120,6 +170,25 @@ static func pose(
 	var guard := Vector4(rest, (2.46 if lead else 2.56) - rest, yaw, 0)
 	var arc := sin(reach * PI)
 	var lift := PI * .5 + angle
+	if kind == LARIAT:
+		# Open across the ropes with a bent arm, then sweep at collar height.
+		var open := Vector4(1.44, .50, -1.24 * side, 1.05 * side)
+		var across := Vector4(lift - .10, .23, bearing + .54 * side, 1.21 * side)
+		if returning:
+			return guard.lerp(across, reach)
+		var swing := guard.lerp(open, minf(1., load + reach)).lerp(
+			across, smoothstep(.09, 1., reach)
+		)
+		swing.x += .18 * arc
+		return swing
+	if kind == SUPERMAN:
+		var ready := Vector4(.41, 2.28, -.22 * side, .11 * side)
+		var finish := Vector4(lift - .14, .11, bearing + .05 * side, .16 * side)
+		if returning:
+			return guard.lerp(finish, reach)
+		var punch := guard.lerp(ready, clampf(load + reach, 0., 1.)).lerp(finish, reach)
+		punch.x += .29 * arc
+		return punch
 	if kind == HOOK:
 		var chamber := Vector4(1.58, 1.70, -1.03 * side, 1.07 * side)
 		var sweep := Vector4(lift - .22, .89, bearing - .31 * side, 1.14 * side)

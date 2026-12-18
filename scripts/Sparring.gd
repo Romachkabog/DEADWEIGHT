@@ -593,6 +593,8 @@ func update_panel(i: int) -> void:
 			if bot.overloaded
 			else ("Подъём" if bot.phase == Rig.Phase.RISING else "На настиле")
 		)
+	elif bot.motion.active and not bot.attacking:
+		board.state.text = "%s   %d%%" % [Rig.Motion.LABELS[bot.motion.kind], bot.stamina]
 	elif bot.running:
 		board.state.text = "Сближение   %d%%" % bot.stamina
 	elif bot.attacking and not bot.overheated:

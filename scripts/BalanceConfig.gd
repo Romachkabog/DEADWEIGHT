@@ -218,3 +218,14 @@ const CHIP_WEAK_HP := 0.40
 const CHIP_THREAT_RANGE := 1.40
 const CHIP_BACKSTEP_RANGE := 1.60
 const CHIP_REST_RANGE := 1.21
+
+# Linear speeds at push-off, before damping and the reaction from the canvas.
+const PUSH_SPEED := 3.32
+const PUSH_RISE := 1.08
+const PUSH_COST := 12.
+const PUSH_RECOVERY := 1.48
+const LEAP_COST := 36.
+const LEAP_RISE := 2.81
+const LEAP_FORWARD := 2.85
+const RAM_SPEED := 3.52
+const TOE_OFF := .46
