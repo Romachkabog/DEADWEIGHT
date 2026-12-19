@@ -48,7 +48,7 @@ func build_controls() -> void:
 	var box := VBoxContainer.new()
 	panel.add_child(box)
 	var title := Label.new()
-	title.text = "DEADWEIGHT  /  Стенд равновесия"
+	title.text = "Taste Of Metal  /  Стенд равновесия"
 	title.add_theme_font_size_override("font_size",22)
 	box.add_child(title)
 	selection = OptionButton.new()

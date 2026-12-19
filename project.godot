@@ -1,6 +1,6 @@
 config_version=5
 [application]
-config/name="DEADWEIGHT"
+config/name="Taste Of Metal"
 run/main_scene="res://scenes/Sparring.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 [audio]

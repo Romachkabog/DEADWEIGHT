@@ -118,14 +118,24 @@ func make_chip(index := -1) -> Program:
 	return designs[pick - CUSTOM].copy() if pick >= CUSTOM else Program.new(pick)
 
 
+# Read legacy profiles in place. Writes always go to the current user directory.
+static func save_source(path: String, suffix := "") -> String:
+	if path == FILE:
+		var versions := [FILE, V3, PREVIOUS]
+		if suffix.is_empty():
+			versions.append(Program.FILE)
+		var old_dir := OS.get_user_data_dir().get_base_dir().path_join("DEADWEIGHT")
+		for folder in ["user://", old_dir]:
+			for version in versions:
+				var candidate: String = folder.path_join(version.get_file() + suffix)
+				if FileAccess.file_exists(candidate):
+					return candidate
+	return path + suffix
+
+
 static func load_pair(path := FILE) -> Array:
 	var pair := [new(), new(2)]
-	var source := path
-	if not FileAccess.file_exists(path) and path == FILE:
-		for candidate in [V3, PREVIOUS, Program.FILE]:
-			if FileAccess.file_exists(candidate):
-				source = candidate
-				break
+	var source := save_source(path)
 	if not FileAccess.file_exists(source):
 		return pair
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))

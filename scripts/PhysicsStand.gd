@@ -118,7 +118,7 @@ func build_controls() -> void:
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 9)
 	panel.add_child(stack)
-	caption(stack, "DEADWEIGHT", 31, Color.WHITE)
+	caption(stack, "Taste Of Metal", 31, Color.WHITE)
 	caption(stack, "Стенд равновесия  ·  Jolt 3D", 17, MUTED)
 	selection = OptionButton.new()
 	selection.add_item("1   Средняя сборка")

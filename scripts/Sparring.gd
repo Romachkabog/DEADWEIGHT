@@ -750,7 +750,7 @@ func update_panel(i: int) -> void:
 
 func update_board() -> void:
 	round_label.text = (
-		"DEADWEIGHT    /    РАУНД  %d ИЗ %d" % [judge.round_number, judge.round_limit]
+		"Taste Of Metal    /    РАУНД  %d ИЗ %d" % [judge.round_number, judge.round_limit]
 	)
 	pause_button.visible = can_pause()
 	pause_button.text = "[Пробел] Продолжить" if match_paused else "[Пробел] Пауза"

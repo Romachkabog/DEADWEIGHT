@@ -287,7 +287,7 @@ func build_controls() -> void:
 	center.custom_minimum_size.x = 464
 	center.add_theme_constant_override("separation", 1)
 	layer.add_child(center)
-	caption(center, "DEADWEIGHT", 21, WHITE).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	caption(center, "Taste Of Metal", 21, WHITE).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	callout = caption(center, "", 18, GOLD)
 	callout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result = caption(center, "", 15, WHITE)
