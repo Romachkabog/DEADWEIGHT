@@ -215,6 +215,9 @@ func run() -> void:
 		)
 	check(attacks.min() > 0 and blocks.min() > 0, "Both sides must attack and defend")
 	for item in stage.keys.get_children():
+		if item == stage.camera_button:
+			check(item.text.contains("[Tab]"), "Camera hotkey")
+			continue
 		check(
 			not item.text.contains("[Tab]") and not item.text.contains("[M]"),
 			"Found a test stand button"

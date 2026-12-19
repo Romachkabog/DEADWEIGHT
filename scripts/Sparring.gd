@@ -48,9 +48,17 @@ var scores: Array[Label] = []
 var time_label: Label
 var start_button: Button
 var leave_button: Button
-var focus := Vector3.ZERO
-var zoom := 1.0
-var view_angle := 0.0
+const Broadcast = preload("res://scripts/FightCamera.gd")
+var broadcast := Broadcast.new()
+var match_paused := false
+var hud: CanvasLayer
+var pause_button: Button
+var camera_button: Button
+var dock := preload("res://scripts/DockArena.gd").new()
+var original: Array[MeshInstance3D] = []
+var venue_button: Button
+var backdrop: Array[MeshInstance3D] = []
+var rear_visible := true
 var kick_direction := 0.
 
 
@@ -68,6 +76,46 @@ func _ready() -> void:
 		bot.dueling = true
 		bot.sparring = true
 	super()
+	if sounds:
+		sounds.process_mode = Node.PROCESS_MODE_PAUSABLE
+		gong.process_mode = Node.PROCESS_MODE_PAUSABLE
+
+
+func build_ring() -> void:
+	var first := get_child_count()
+	super()
+	# Keep the physical backstop even when the lens is behind it.
+	for i in range(first, get_child_count()):
+		var part := get_child(i)
+		if part is MeshInstance3D:
+			original.append(part)
+			if part.position.z < -2.15:
+				backdrop.append(part)
+	add_child(dock)
+	for part in original:
+		part.hide()
+
+
+func change_venue() -> void:
+	if not setup_allowed() or scorecard.visible:
+		return
+	dock.visible = not dock.visible
+	for part in original:
+		part.visible = not dock.visible
+	rear_visible = true
+	venue_button.text = "[V] Док 07" if dock.visible else "[V] Цех"
+	show_background()
+
+
+func show_background() -> void:
+	if dock.visible:
+		dock.sightline(camera.position)
+		return
+	var show_rear := camera.position.z > -2.06
+	if show_rear != rear_visible:
+		rear_visible = show_rear
+		for part in backdrop:
+			part.visible = show_rear
 
 
 # A short brass bell with faster decay on the upper partials.
@@ -95,6 +143,8 @@ func select_build(index: int) -> void:
 func prepare() -> void:
 	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
+	if match_paused:
+		toggle_pause()
 	judge = Referee.new()
 	judge.round_limit = rounds
 	judge.round_seconds = B.ROUND_LENGTHS[length_index]
@@ -118,9 +168,7 @@ func reset_ring(plans: Array = []) -> void:
 	if sounds:
 		sounds.reset()
 		gong.stop()
-	focus = Vector3.ZERO
-	zoom = 1.08
-	view_angle = 0.0
+	broadcast.reset()
 	last_hit = ""
 	last_time = 0.0
 	flash = 0
@@ -214,11 +262,13 @@ func advance_round() -> void:
 
 
 func _exit_tree() -> void:
-	if judge.phase == Phase.CORNER:
+	if match_paused or judge.phase == Phase.CORNER:
 		get_tree().paused = false
 
 
 func _physics_process(dt: float) -> void:
+	if match_paused:
+		return
 	flash = maxf(0, flash - dt)
 	last_time = maxf(0, last_time - dt)
 	if judge.phase in [Phase.READY, Phase.FINISHED]:
@@ -336,6 +386,7 @@ func resolve_impacts() -> void:
 
 func build_controls() -> void:
 	var layer := CanvasLayer.new()
+	hud = layer
 	add_child(layer)
 	for i in 2:
 		var tint := GOLD if i == 0 else RED
@@ -396,6 +447,9 @@ func build_controls() -> void:
 	callout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result = caption(center, "", 15, MINT)
 	result.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for label in [round_label, scores[0], time_label, scores[1], callout, result]:
+		label.add_theme_color_override("font_outline_color", Color("#0c1524cc"))
+		label.add_theme_constant_override("outline_size", 5)
 	keys = HBoxContainer.new()
 	keys.position = Vector2(0, 610)
 	keys.custom_minimum_size.x = 1100
@@ -417,9 +471,16 @@ func build_controls() -> void:
 	rounds_label.tooltip_text = "N — следующий формат, Shift + N — предыдущий"
 	action(settings, "+", change_rounds.bind(1))
 	length_button = action(settings, "", cycle_duration)
+	venue_button = action(settings, "[V] Док 07", change_venue)
+	venue_button.custom_minimum_size.x = 140
+	venue_button.tooltip_text = "Сменить арену до начала матча"
 	stats_button = action(keys, "[I] Итоги", toggle_stats)
 	stats_button.hide()
 	start_button = action(keys, "[Пробел] Бой", start_pressed, true)
+	pause_button = action(keys, "[Пробел] Пауза", toggle_pause, true)
+	pause_button.custom_minimum_size.x = 173
+	camera_button = action(keys, "", switch_camera)
+	camera_button.custom_minimum_size.x = 218
 	leave_button = action(keys, "[R] Прервать бой", prepare)
 	for item in [garage_button, editor_button, start_button, leave_button, stats_button]:
 		item.custom_minimum_size.x = 158
@@ -532,7 +593,53 @@ func _input(event: InputEvent) -> void:
 				close_editor()
 			get_viewport().set_input_as_handled()
 		return
-	# Test scenes are launched directly from the editor, never from a match.
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key: Key = event.physical_keycode if event.physical_keycode else event.keycode
+		if key == KEY_H and match_paused:
+			hud.visible = not hud.visible
+			get_viewport().set_input_as_handled()
+		elif key == KEY_TAB or (key == KEY_C and can_pause()):
+			switch_camera(-1 if event.shift_pressed else 1)
+			get_viewport().set_input_as_handled()
+		elif can_pause() and key in [KEY_SPACE, KEY_P, KEY_ESCAPE]:
+			toggle_pause()
+			get_viewport().set_input_as_handled()
+	elif match_paused:
+		if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			broadcast.inspect(camera, event.relative, 0)
+			get_viewport().set_input_as_handled()
+		elif (
+			event is InputEventMouseButton
+			and event.pressed
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]
+		):
+			broadcast.inspect(
+				camera, Vector2.ZERO, 1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1
+			)
+			get_viewport().set_input_as_handled()
+
+
+func can_pause() -> bool:
+	return judge.phase in [Phase.INTRO, Phase.FIGHT, Phase.COUNT]
+
+
+func toggle_pause() -> void:
+	if not can_pause() and not match_paused:
+		return
+	match_paused = not match_paused
+	get_tree().paused = match_paused
+	if not match_paused:
+		hud.show()
+		broadcast.orbit = false
+		broadcast.dirty = true
+	update_board()
+
+
+func switch_camera(step := 1) -> void:
+	if not can_pause() and not setup_allowed():
+		return
+	broadcast.cycle(step)
+	camera_button.text = "[Tab] " + broadcast.title(names)
 
 
 func setup_allowed() -> bool:
@@ -566,6 +673,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			advance_round()
 		return
 	match event.physical_keycode:
+		KEY_V:
+			change_venue()
 		KEY_G:
 			open_garage()
 		KEY_N:
@@ -643,6 +752,10 @@ func update_board() -> void:
 	round_label.text = (
 		"DEADWEIGHT    /    РАУНД  %d ИЗ %d" % [judge.round_number, judge.round_limit]
 	)
+	pause_button.visible = can_pause()
+	pause_button.text = "[Пробел] Продолжить" if match_paused else "[Пробел] Пауза"
+	camera_button.visible = (setup_allowed() and not scorecard.visible) or can_pause()
+	camera_button.text = "[Tab] " + broadcast.title(names)
 	settings.visible = setup_allowed() and not scorecard.visible
 	rounds_label.text = "[N] Раунды   %d" % rounds
 	length_button.text = "[T] Раунд   %d с" % judge.round_seconds
@@ -705,24 +818,25 @@ func _process(dt: float) -> void:
 	update_panel(0)
 	update_panel(1)
 	update_board()
-	var a: Vector3 = rig.pelvis.global_position
-	var b := rival.pelvis.global_position
-	var follow := 1.0 - exp(-4.0 * dt)
-	focus = focus.lerp((a + b) * Vector3(0.5, 0, 0.5), follow)
-	zoom = lerpf(zoom, clampf(0.86 + a.distance_to(b) * 0.1, 1.0, 1.55), follow)
-	var target := focus + Vector3.UP * 1.09
-	# Keep both silhouettes visible as the fighters circle each other.
-	var span := b - a
-	if judge.phase in [Phase.FIGHT, Phase.COUNT] and span.slide(Vector3.UP).length() > .35:
-		# Follow a continuous bearing, even when both fighters trade sides.
-		var goal := atan2(-span.z, span.x)
-		view_angle = rotate_toward(
-			view_angle, goal, minf(dt * 1.52, absf(angle_difference(view_angle, goal)) * follow)
-		)
-	else:
-		view_angle = rotate_toward(view_angle, 0, dt * 0.84)
-	camera.position = target + Vector3(-0.74, 1.16, 5.07).rotated(Vector3.UP, view_angle) * zoom
-	camera.look_at(target)
+	var frozen := match_paused and not broadcast.dirty
+	broadcast.frame(
+		camera,
+		rig.pelvis.global_position,
+		rival.pelvis.global_position,
+		dt,
+		match_paused,
+		judge.phase in [Phase.FIGHT, Phase.COUNT],
+		judge.phase == Phase.COUNT,
+		judge.phase == Phase.RETURNING
+	)
+	show_background()
+	if match_paused:
+		round_label.text = "Ⅱ    ПАУЗА    /    РАУНД %d" % judge.round_number
+		if judge.phase == Phase.FIGHT and last_time <= 0:
+			callout.text = ""
+		result.text = "ПКМ · Вращать     Колесо · Масштаб     Tab · Камера     H · Интерфейс"
+		if frozen or broadcast.orbit:
+			return
 	# A single damped camera kick tied to contact, independent of simulation speed.
 	var age := .45 - flash
 	var kick := smoothstep(9., 53., impulse) * (1. - smoothstep(.015, .18, age))
