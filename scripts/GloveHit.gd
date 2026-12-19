@@ -183,8 +183,17 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 		if not frame.is_zero_approx():
 			defender.torso.apply_impulse(frame, impact - defender.torso.global_position)
 			attacker.torso.apply_impulse(-frame, impact - attacker.torso.global_position)
-		receiver.apply_impulse(drive - frame, impact - receiver.global_position)
-		source.apply_impulse(frame - drive, impact - source.global_position)
+		# The piston adds paired knockback only. HP and judges use the
+		# original impact, so a push cannot buy extra score or a knockdown.
+		var transfer := drive - frame
+		if (
+			not (blocked or kick or ram or head_attack)
+			and attacker.working(striking_zone)
+			and attacker.modules.has(striking_zone, Rig.Rack.PUSH)
+		):
+			transfer *= 1.25
+		receiver.apply_impulse(transfer, impact - receiver.global_position)
+		source.apply_impulse(-transfer, impact - source.global_position)
 	attacker.connected = true
 	attacker.remember(Rig.Outcome.BLOCKED if blocked else Rig.Outcome.LANDED)
 	attacker.contact_response(blocked, source)
@@ -206,6 +215,8 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 			defender.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
 	damage = defender.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))
 	var wear := B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL
+	if attacker.modules.has(striking_zone, Rig.Rack.DAMPER) and attacker.working(striking_zone):
+		wear *= .60
 	recoil_damage = attacker.apply_damage(
 		striking_zone, raw * (B.HEAD_RECOIL if head_attack else wear)
 	)

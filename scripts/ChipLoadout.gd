@@ -3,29 +3,81 @@ extends RefCounted
 
 const Kit = preload("res://scripts/RobotKit.gd")
 const Program = preload("res://scripts/ChipProgram.gd")
-const FILE := "user://deadweight_chips_v3.json"
+const Rack = preload("res://scripts/ModuleRack.gd")
+const FILE := "user://deadweight_chips_v4.json"
+const V3 := "user://deadweight_chips_v3.json"
 const PREVIOUS := "user://deadweight_chips_v2.json"
 const CUSTOM := 6
 
-# There is one selector. The saved custom design is independent of the installed chip.
+const TOTAL := CUSTOM + 3
+var modules := Rack.new()
+var reserves := [2, 4]
+var designs: Array[Program] = []
+# Keep the first personal design addressable by legacy saves and tools.
+var custom: Program:
+	get:
+		return designs[0]
+	set(value):
+		designs[0] = value
 var kit: Kit
 var choice: int
-var custom: Program
 
 
 func _init(index := 0, design: Program = null) -> void:
 	choice = index
-	custom = design.copy() if design else Program.new(index)
+	designs = [design.copy() if design else Program.new(index), Program.new(1), Program.new(2)]
+	normalize()
+
+
+func normalize() -> void:
+	var used := [choice]
+	for i in reserves.size():
+		if reserves[i] in used:
+			for pick in TOTAL:
+				if pick not in used:
+					reserves[i] = pick
+					break
+		used.append(reserves[i])
+
+
+func pack() -> Array:
+	normalize()
+	return ([choice] + reserves).slice(0, modules.capacity())
+
+
+func equip(slot: int, id: int) -> void:
+	if slot < 0 or slot >= modules.capacity() or id < 0 or id >= TOTAL:
+		return
+	normalize()
+	var picks := [choice] + reserves
+	var other := picks.find(id)
+	if other >= 0:
+		picks[other] = picks[slot]
+	picks[slot] = id
+	choice = picks[0]
+	reserves = picks.slice(1)
 
 
 func copy() -> ChipLoadout:
 	var profile := new(choice, custom)
 	profile.kit = kit.copy() if kit else null
+	profile.reserves = reserves.duplicate()
+	profile.modules = modules.copy()
+	for i in [1, 2]:
+		profile.designs[i] = designs[i].copy()
 	return profile
 
 
 func data() -> Dictionary:
-	return {"choice": choice, "custom": custom.slots, "kit": kit.data() if kit else null}
+	return {
+		"choice": choice,
+		"custom": custom.slots,
+		"kit": kit.data() if kit else null,
+		"reserves": reserves,
+		"modules": modules.slots,
+		"second": designs[1].slots,
+		"third": designs[2].slots
+	}
 
 
 func cpu() -> int:
@@ -33,30 +85,44 @@ func cpu() -> int:
 
 
 static func decode(entry: Variant) -> ChipLoadout:
-	if not entry is Dictionary or not Program.valid_index(entry.get("choice"), CUSTOM + 1):
+	if not entry is Dictionary or not Program.valid_index(entry.get("choice"), TOTAL):
 		return null
 	var design := Program.decode(entry.get("custom"))
 	if design == null:
 		return null
 	var profile := new(int(entry.choice), design)
 	profile.kit = Kit.decode(entry.get("kit"))
+	profile.modules = Rack.decode(entry.get("modules"))
+	for i in 2:
+		var extra := Program.decode(entry.get(["second", "third"][i]))
+		if extra:
+			profile.designs[i + 1] = extra
+	var picks: Variant = entry.get("reserves")
+	if picks is Array and picks.size() == 2:
+		for i in 2:
+			if Program.valid_index(picks[i], TOTAL):
+				profile.reserves[i] = int(picks[i])
+	profile.normalize()
 	return profile
 
 
 static func chip_name(index: int) -> String:
-	return "Свой чип" if index == CUSTOM else Program.PRESETS[index]
+	return "Свой чип %d" % (index - CUSTOM + 1) if index >= CUSTOM else Program.PRESETS[index]
 
 
 func make_chip(index := -1) -> Program:
 	var pick := choice if index < 0 else index
-	return custom.copy() if pick == CUSTOM else Program.new(pick)
+	return designs[pick - CUSTOM].copy() if pick >= CUSTOM else Program.new(pick)
 
 
 static func load_pair(path := FILE) -> Array:
 	var pair := [new(), new(2)]
 	var source := path
 	if not FileAccess.file_exists(path) and path == FILE:
-		source = PREVIOUS if FileAccess.file_exists(PREVIOUS) else Program.FILE
+		for candidate in [V3, PREVIOUS, Program.FILE]:
+			if FileAccess.file_exists(candidate):
+				source = candidate
+				break
 	if not FileAccess.file_exists(source):
 		return pair
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))

@@ -18,6 +18,9 @@ const CornerUI = preload("res://scripts/CornerPanel.gd")
 const Card = preload("res://scripts/ScoreCard.gd")
 var save_path := Loadout.FILE
 var loadouts: Array
+# Snapshot the programs and the starting pack. Round edits affect only
+# the live robots and cannot mutate the garage or add a fourth chip.
+var profiles: Array
 var installed := [0, 2]
 var history: Array = []
 var corner: CornerUI
@@ -101,7 +104,8 @@ func prepare() -> void:
 	landed = [0, 0]
 	scorecard.hide()
 	stats_button.hide()
-	installed = [loadouts[0].choice, loadouts[1].choice]
+	profiles = [loadouts[0].copy(), loadouts[1].copy()]
+	installed = [profiles[0].choice, profiles[1].choice]
 	reset_ring()
 	refresh_programs()
 
@@ -120,7 +124,8 @@ func reset_ring(plans: Array = []) -> void:
 	for i in 2:
 		var robot := bots[i]
 		robot.position = Vector3((i - 0.5) * B.OPENING_DISTANCE, 0, 0)
-		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {}, loadouts[i].kit)
+		robot.reset(builds[i], plans[i].health if not plans.is_empty() else {}, profiles[i].kit)
+		robot.modules = (plans[i].modules if not plans.is_empty() else profiles[i].modules).copy()
 		if not plans.is_empty():
 			robot.faults = plans[i].faults.duplicate()
 			robot.cpu_heat = plans[i].cpu_heat
@@ -142,10 +147,15 @@ func start_bout(bout_seed: int) -> void:
 func start_brains() -> void:
 	brains = []
 	for i in 2:
-		var chip: Program = loadouts[i].make_chip(installed[i])
+		var chip: Program = profiles[i].make_chip(installed[i])
 		bots[i].wear_rng.seed = match_seed + 7919 * judge.round_number + 101 * i
 		brains.append(
-			Brain.new(match_seed + 43 * (judge.round_number - 1) + i, chip, bots[i].kit.clock())
+			Brain.new(
+				match_seed + 43 * (judge.round_number - 1) + i,
+				chip,
+				bots[i].kit.clock(),
+				bots[i].modules
+			)
 		)
 	history.append(brains)
 	if sounds:
@@ -178,7 +188,7 @@ func finish_walk() -> void:
 		stats_button.show()
 		panel = scorecard
 	else:
-		corner.open(bots, installed, loadouts, judge)
+		corner.open(bots, installed, profiles, judge)
 		get_tree().paused = true
 		panel = corner
 	panel.modulate.a = 0.0
@@ -191,7 +201,8 @@ func advance_round() -> void:
 	get_tree().paused = false
 	corner.close()
 	for i in 2:
-		installed[i] = corner.plans[i].choice
+		var plan = corner.plans[i]
+		installed[i] = plan.choice if plan.choice in plan.choices() else plan.packed[0]
 	reset_ring(corner.plans)
 	judge.next_round()
 	start_brains()
@@ -222,6 +233,8 @@ func _physics_process(dt: float) -> void:
 			finish_walk()
 		return
 	if judge.phase == Phase.FIGHT:
+		for bot in bots:
+			bot.passive_tick(dt)
 		resolve_impacts()
 	var previous := judge.phase
 	var intro_second := ceili(judge.intro)
@@ -448,9 +461,11 @@ func apply_garage(pair: Array, edit_chip: bool) -> void:
 
 func refresh_programs() -> void:
 	for i in 2:
-		var chip: Program = loadouts[i].make_chip(installed[i])
-		var extra := roundi(chip.delay(bots[i].kit.clock()) * 1000)
-		var summary := "%s  ·  %d МГц" % [Loadout.chip_name(installed[i]), chip.load_mhz()]
+		var chip: Program = profiles[i].make_chip(installed[i])
+		var extra := roundi(chip.delay(bots[i].kit.clock(), bots[i].modules) * 1000)
+		var summary := (
+			"%s  ·  %d МГц" % [Loadout.chip_name(installed[i]), chip.load_mhz(bots[i].modules)]
+		)
 		if extra > 0:
 			summary += "  +%d мс" % extra
 		panels[i].summary = summary
@@ -474,9 +489,8 @@ func apply_programs(pair: Array) -> void:
 		editor.hint.text = "Не удалось записать схемы. " + error_string(error)
 		return
 	loadouts = pair
-	installed = [loadouts[0].choice, loadouts[1].choice]
-	refresh_programs()
 	close_editor()
+	prepare()
 
 
 func change_rounds(step: int) -> void:
@@ -506,7 +520,10 @@ func _input(event: InputEvent) -> void:
 			and not event.echo
 			and event.physical_keycode == KEY_ESCAPE
 		):
-			if garage.visible:
+			var section = garage if garage.visible else editor
+			if section.module_panel.visible:
+				section.module_panel.hide()
+			elif garage.visible:
 				close_garage()
 			else:
 				close_editor()
@@ -538,6 +555,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if judge.phase == Phase.RETURNING:
 		return
 	if judge.phase == Phase.CORNER:
+		if corner.module_panel.visible:
+			if event.physical_keycode == KEY_ESCAPE:
+				corner.module_panel.hide()
+			return
 		if event.physical_keycode == KEY_SPACE:
 			advance_round()
 		return

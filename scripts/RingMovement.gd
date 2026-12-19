@@ -41,7 +41,7 @@ static func space(rig, direction: Vector2) -> bool:
 
 
 func available(rig, jump := false) -> bool:
-	var cost: float = B.LEAP_COST if jump else B.PUSH_COST / rig.step_rate
+	var cost: float = B.LEAP_COST if jump else rig.burst_cost()
 	return (
 		not active
 		and cooldown <= 0.
@@ -73,7 +73,7 @@ func start(rig, move: int, side := 1.) -> bool:
 	if move != LEAP:
 		if not rig.use_drive(&"LegR" if move == BACK or direction.y < 0. else &"LegL"):
 			return false
-		rig.spend(B.PUSH_COST / rig.step_rate)
+		rig.spend(rig.burst_cost())
 		rig.regen_delay = B.DEFENSE_REGEN_DELAY
 	kind = move
 	axis = direction

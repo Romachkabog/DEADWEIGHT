@@ -42,7 +42,12 @@ var pursuit := 0.
 var bursts := 0
 
 
-func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_MHZ) -> void:
+func _init(
+	seed_value: int,
+	configuration: Program = null,
+	clock := B.CPU_CLOCK_MHZ,
+	modules: Rig.Rack = null
+) -> void:
 	activations.resize(Program.SIZE)
 	activations.fill(0)
 	timers.resize(Program.SIZE)
@@ -61,7 +66,7 @@ func _init(seed_value: int, configuration: Program = null, clock := B.CPU_CLOCK_
 		):
 			opening_range = B.RUN_RANGE
 			break
-	throttle = program.delay(clock)
+	throttle = program.delay(clock, modules)
 	reaction = throttle
 	rng.seed = seed_value
 	wait_time = rng.randf_range(0.1, 0.45)

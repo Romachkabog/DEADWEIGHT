@@ -17,6 +17,7 @@ var timer: Label
 var heading: Label
 var next_button: Button
 var profiles: Array
+var editing := 0
 
 
 func _draw() -> void:
@@ -34,19 +35,40 @@ func _ready() -> void:
 	for i in 2:
 		build_board(i)
 	label(
-		"1 очко = 1 HP. При отказе нажмите «Запуск» за %d очка." % B.RESTART_COST,
+		(
+			"1 очко ремонта = 1 HP или −%d%% нагрева ЦПУ. Запуск привода — %d очка."
+			% [int(B.CPU_REPAIR), B.RESTART_COST]
+		),
 		Rect2(56, 590, 650, 30),
 		15
 	)
 	label(
-		"Отказы и нагрев ЦПУ сохраняются. Ремонт головы замедляет перегрузку.",
+		"До двух замен модулей на робота. Изменения действуют до конца матча.",
 		Rect2(56, 617, 690, 28),
 		14,
 		MUTED
 	)
 	next_button = button("Дальше  [Пробел]", Rect2(805, 600, 237, 44), ready_for_round.emit)
 	paint(next_button, MINT, INK)
+	add_modules(apply_modules)
 	hide()
+
+
+func open_modules(i: int) -> void:
+	editing = i
+	module_panel.open(profiles[i], boards[i].title.text, plans[i])
+	module_panel.clock.text = timer.text
+
+
+func apply_modules(rack: Loadout.Rack) -> void:
+	if plans[editing].replace_modules(rack):
+		refresh_chips(editing)
+		refresh(editing)
+
+
+func cool(i: int, delta: int) -> void:
+	plans[i].cool(delta)
+	refresh(i)
 
 
 func build_board(i: int) -> void:
@@ -67,11 +89,21 @@ func build_board(i: int) -> void:
 	chip.get_popup().add_theme_constant_override("v_separation", 12)
 	chip.get_popup().add_theme_stylebox_override("panel", box(INK, Color("#4e6979")))
 	paint(chip, INK, tint)
-	place(chip, Rect2(x + 84, 156, 386, 41))
-	chip.item_selected.connect(select_chip.bind(i))
-	var detail := label("", Rect2(x + 18, 205, 450, 44), 14, MUTED)
+	place(chip, Rect2(x + 73, 156, 252, 41))
+	chip.item_selected.connect(pick_chip.bind(i))
+	var modules := module_button(Rect2(x + 331, 156, 140, 41), open_modules.bind(i))
+	modules.focus_mode = Control.FOCUS_NONE
+	var detail := label("", Rect2(x + 18, 200, 452, 38), 14, MUTED)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var budget := label("", Rect2(x + 18, 253, 450, 32), 16, MINT)
+	var budget := label("", Rect2(x + 18, 244, 266, 36), 15, MINT)
+	var undo := button("↶", Rect2(x + 280, 246, 40, 33), cool.bind(i, -1))
+	var cpu := button("ЦПУ  −3%", Rect2(x + 325, 246, 99, 33), cool.bind(i, 1))
+	var five_cpu := button("×5", Rect2(x + 429, 246, 42, 33), cool.bind(i, 5))
+	for btn in [cpu, undo, five_cpu]:
+		btn.focus_mode = Control.FOCUS_NONE
+	undo.tooltip_text = "Вернуть одно очко ремонта, потраченное на ЦПУ"
+	cpu.tooltip_text = "Уменьшить нагрев на 3 процентных пункта за 1 очко ремонта"
+	five_cpu.tooltip_text = "Потратить до 5 очков ремонта на ЦПУ"
 	var rows := {}
 	var y := 294
 	for zone in ZONES:
@@ -102,6 +134,10 @@ func build_board(i: int) -> void:
 			"chip": chip,
 			"detail": detail,
 			"budget": budget,
+			"undo": undo,
+			"cpu": cpu,
+			"five_cpu": five_cpu,
+			"modules": modules,
 			"rows": rows
 		}
 	)
@@ -116,17 +152,13 @@ func open(bots: Array, choices: Array, loadouts: Array, judge) -> void:
 	)
 	var last: Dictionary = judge.records.back()
 	for i in 2:
-		plans.append(Plan.new(bots[i], choices[i]))
+		plans.append(Plan.new(bots[i], choices[i], profiles[i]))
 		var board := boards[i]
 		board.title.text = "ЯНТАРЬ" if i == 0 else "РУБИН"
 		if not bots[i].kit.title.is_empty():
 			board.title.text = bots[i].kit.title.to_upper()
 		board.points.text = "За раунд   +%d   ·   Попадания   %d" % [last.points[i], last.hits[i]]
-		board.chip.clear()
-		for index in Loadout.CUSTOM + 1:
-			var program: Program = profiles[i].make_chip(index)
-			board.chip.add_item("%s   ·   %d МГц" % [Loadout.chip_name(index), program.load_mhz()])
-		select_chip(choices[i], i)
+		refresh_chips(i)
 		refresh(i)
 	update_clock(judge.corner_left)
 	show()
@@ -134,21 +166,51 @@ func open(bots: Array, choices: Array, loadouts: Array, judge) -> void:
 
 func update_clock(seconds: float) -> void:
 	timer.text = "00:%02d" % ceili(seconds)
+	module_panel.clock.text = timer.text
 	timer.add_theme_color_override("font_color", RED if seconds <= 5.0 else MINT)
+
+
+func pick_chip(item: int, i: int) -> void:
+	var chip: OptionButton = boards[i].chip
+	if item >= 0 and item < chip.item_count:
+		select_chip(chip.get_item_id(item), i)
 
 
 func select_chip(index: int, i: int) -> void:
 	plans[i].select_chip(index)
-	var pick := plans[i].choice
-	boards[i].chip.select(pick)
-	if pick == Loadout.CUSTOM:
-		var chip: Program = profiles[i].custom
-		boards[i].detail.text = (
-			"Своя схема   ·   %d модулей   ·   Задержка ЦПУ +%d мс"
-			% [chip.active_count(), roundi(chip.delay(profiles[i].cpu()) * 1000)]
+	refresh_chips(i)
+
+
+func refresh_chips(i: int) -> void:
+	var board := boards[i]
+	var plan := plans[i]
+	var pack := plan.choices()
+	var chip: OptionButton = board.chip
+	chip.clear()
+	for id in pack:
+		var option: Program = profiles[i].make_chip(id)
+		chip.add_item(
+			"%s   ·   %d МГц" % [Loadout.chip_name(id), option.load_mhz(plan.modules)], id
 		)
-	else:
-		boards[i].detail.text = Program.DESCRIPTIONS[pick]
+		chip.set_item_tooltip(
+			chip.item_count - 1,
+			Program.DESCRIPTIONS[id] if id < Loadout.CUSTOM else "%d правил" % option.active_count()
+		)
+	chip.select(pack.find(plan.choice))
+	var program: Program = profiles[i].make_chip(plan.choice)
+	var total := program.load_mhz(plan.modules)
+	var mhz: int = profiles[i].cpu()
+	var lag := roundi(program.delay(mhz, plan.modules) * 1000)
+	board.detail.text = (
+		"Чип %d  +  модули %d   /   %d МГц    ·    %s"
+		% [
+			total - plan.modules.cost(),
+			plan.modules.cost(),
+			mhz,
+			"+%d мс" % lag if lag else "без задержки"
+		]
+	)
+	board.detail.add_theme_color_override("font_color", RED if lag else MUTED)
 
 
 func restart_drive(i: int, zone: StringName) -> void:
@@ -165,9 +227,15 @@ func refresh(i: int) -> void:
 	var board := boards[i]
 	var plan := plans[i]
 	board.budget.text = (
-		"Ремонт    %d / %d          Нагрев ЦПУ    %d%%"
-		% [plan.remaining, B.REPAIR_POINTS, floori(plan.cpu_heat)]
+		"Ремонт  %d/%d     Нагрев  %d%%" % [plan.remaining, B.REPAIR_POINTS, ceili(plan.cpu_heat)]
 	)
+	board.undo.disabled = plan.cooling <= 0
+	board.cpu.disabled = plan.cpu_heat <= 0. or plan.remaining <= 0
+	board.five_cpu.disabled = board.cpu.disabled
+	board.modules.text = (
+		"      Замены %d/%d" % [plan.modules.changes(plan.initial_modules), B.MODULE_SWAPS]
+	)
+	board.modules.tooltip_text = "Сменить модули на деталях робота"
 	for zone in ZONES:
 		var row: Dictionary = board.rows[zone]
 		var hp: int = plan.health[zone]
@@ -193,6 +261,7 @@ func refresh(i: int) -> void:
 
 
 func close() -> void:
+	module_panel.hide()
 	for board in boards:
 		board.chip.get_popup().hide()
 	hide()

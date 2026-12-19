@@ -228,6 +228,9 @@ const ARM_FAILURE := .002
 const LEG_FAILURE := .00055
 const ARM_WEAR_RISK := .14
 const LEG_WEAR_RISK := .035
+const CPU_COOL_RATE := .18
+const CPU_REPAIR := 3.
+const MODULE_SWAPS := 2
 const CPU_PER_DOWN := 16.
 const CPU_HEAD_WEAR := 14.
 const WORN_SHOCK := .28
@@ -243,7 +246,8 @@ const KNOCKDOWN_POINTS := 10
 
 # Reference clock for the two quick builds, in MHz. Latency in seconds.
 const CPU_CLOCK_MHZ := 100
-const THROTTLE_PER_MHZ := 0.004
+const THROTTLE_PER_MHZ := .002
+const RULE_COST_SCALE := .60
 const CHIP_FATIGUE := 40.0
 const CHIP_WEAK_HP := 0.40
 const CHIP_THREAT_RANGE := 1.40

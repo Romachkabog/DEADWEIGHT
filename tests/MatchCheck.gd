@@ -87,6 +87,8 @@ func run() -> void:
 		press(KEY_T)
 		check(stage.judge.remaining == length, "Round duration selection")
 	stage.loadouts[0].custom.slots[0].priority = 73
+	stage.loadouts[0].equip(1, Loadout.CUSTOM)
+	stage.loadouts[1].equip(1, 4)
 	stage.start_bout(17)
 	var j: Ref = stage.judge
 	var corner = stage.corner
@@ -192,8 +194,12 @@ func run() -> void:
 		),
 		"Repair limits"
 	)
-	corner.boards[0].chip.item_selected.emit(Loadout.CUSTOM)
-	corner.boards[1].chip.item_selected.emit(4)
+	check(
+		corner.boards[0].chip.item_count == 2 and corner.boards[1].chip.item_count == 2,
+		"Unpacked chips shown"
+	)
+	corner.boards[0].chip.item_selected.emit(1)
+	corner.boards[1].chip.item_selected.emit(1)
 	check(
 		stage.installed == [0, 2] and a.hp.Torso == B.TORSO_HP - 30 and j.score == [3, 38],
 		"Unconfirmed changes leaked"
@@ -249,6 +255,8 @@ func run() -> void:
 	corner.adjust(0, &"Torso", -20)
 	corner.adjust(0, &"Head", 4)
 	corner.select_chip(5, 0)
+	check(corner.plans[0].choice == Loadout.CUSTOM, "Unpacked chip accepted in second corner")
+	corner.select_chip(0, 0)
 	var popup: PopupMenu = corner.boards[0].chip.get_popup()
 	popup.popup()
 	for tick in 3599:
@@ -256,7 +264,7 @@ func run() -> void:
 	check(paused and j.phase == Phase.CORNER and j.corner_left < 0.01, "Bad automatic timer")
 	await physics_frame
 	check(
-		not paused and j.round_number == 3 and not popup.visible and stage.installed == [5, 4],
+		not paused and j.round_number == 3 and not popup.visible and stage.installed == [0, 4],
 		"Automatic resume"
 	)
 	check(

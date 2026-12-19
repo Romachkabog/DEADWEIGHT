@@ -37,10 +37,12 @@ func rules() -> void:
 	)
 	var saved := plan.slots.slice(0, 6, 1, true)
 	for slot in saved:
-		for key in ["link", "secondary", "threshold", "cooldown"]:
+		for key in [
+			"link", "secondary", "threshold", "cooldown", "above", "above2", "threshold2", "energy"
+		]:
 			slot.erase(key)
 	var legacy := Program.decode(JSON.parse_string(JSON.stringify(saved)))
-	check(legacy and legacy.slots == plan.slots and legacy.load_mhz() == 95, "Six-rule migration")
+	check(legacy and legacy.slots == plan.slots and legacy.load_mhz() == 59, "Six-rule migration")
 	var row := Program.rule(Sensor.NEAR, Action.HOOK, 99, true, Link.ALL, Sensor.TIRED, 65)
 	plan.slots[17] = row
 	bot.stamina = 65.
@@ -142,15 +144,15 @@ func board() -> void:
 	editor.rows[12].enabled.button_pressed = true
 	editor.logic.item_selected.emit(Link.ALL)
 	editor.extra_sensor.item_selected.emit(Sensor.HEAD)
-	editor.threshold.value = 52
-	editor.cooldown.value = 19
+	editor.threshold2.value = 52
+	editor.cooldown.value = 1.9
 	var slot: Dictionary = editor.program.slots[12]
 	check(
 		(
 			slot.enabled
 			and slot.link == Link.ALL
 			and slot.secondary == Sensor.HEAD
-			and slot.threshold == 52
+			and slot.threshold2 == 52
 			and slot.cooldown == 19
 		),
 		"Inspector"

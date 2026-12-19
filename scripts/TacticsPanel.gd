@@ -11,6 +11,22 @@ const RED := Color("#ff7968")
 
 const Loadout = preload("res://scripts/ChipLoadout.gd")
 var mount: Control
+var module_panel
+
+
+func add_modules(callback: Callable) -> void:
+	module_panel = load("res://scripts/ModulePanel.gd").new()
+	add_child(module_panel)
+	module_panel.applied.connect(callback)
+
+
+func module_button(rect: Rect2, callback: Callable) -> Button:
+	var btn := button("Модули", rect, callback)
+	var gear := preload("res://scripts/GearBadge.gd").new()
+	gear.display(Loadout.Rack.SPRING)
+	place(gear, Rect2(rect.position.x + 9, rect.position.y + (rect.size.y - 26) * .5, 26, 26))
+	btn.text = "     Модули"
+	return btn
 
 
 func box(fill: Color, rim := Color.TRANSPARENT, radius := 5) -> StyleBoxFlat:

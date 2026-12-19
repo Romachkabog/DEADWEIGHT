@@ -53,6 +53,24 @@ func click(item: Control) -> void:
 	mouse(center, false)
 
 
+func type_digits(field: SpinBox, digits: String) -> void:
+	var line := field.get_line_edit()
+	click(line)
+	await process_frame
+	check(line.has_focus(), "Unreachable numeric field")
+	line.select_all()
+	for digit in digits:
+		var event := InputEventKey.new()
+		event.keycode = digit.unicode_at(0)
+		event.physical_keycode = event.keycode
+		event.unicode = event.keycode
+		event.pressed = true
+		root.push_input(event)
+		event.pressed = false
+		root.push_input(event)
+		await process_frame
+
+
 func check_logic(stage) -> void:
 	var bot = stage.rig
 	var foe = stage.rival
@@ -97,13 +115,13 @@ func check_logic(stage) -> void:
 	var normal := Program.new()
 	var overloaded := normal.copy()
 	overloaded.slots[5].enabled = true
-	check(normal.load_mhz() == 95 and is_zero_approx(normal.delay()), "Inactive module charged")
+	check(normal.load_mhz() == 59 and is_zero_approx(normal.delay()), "Inactive module charged")
 	check(
-		overloaded.load_mhz() == 105 and is_equal_approx(overloaded.delay(), 0.020),
+		overloaded.load_mhz() == 65 and is_equal_approx(overloaded.delay(55), 0.020),
 		"Wrong CPU penalty"
 	)
 	var fast := Brain.new(20, normal)
-	var slow := Brain.new(20, overloaded)
+	var slow := Brain.new(20, overloaded, 55)
 	fast.decide(bot, foe, DT)
 	for tick in 2:
 		slow.decide(bot, foe, DT)
@@ -113,7 +131,7 @@ func check_logic(stage) -> void:
 	)
 	slow.decide(bot, foe, DT)
 	check(
-		is_equal_approx(slow.reaction - fast.reaction, overloaded.delay()),
+		is_equal_approx(slow.reaction - fast.reaction, overloaded.delay(55)),
 		"Reaction interval missing throttle"
 	)
 	print("Checked priority, fallback, three targets, block, fatigue and CPU latency")
@@ -171,16 +189,18 @@ func run() -> void:
 	await process_frame
 	check(ui.program.slots[2].sensor == Sensor.ATTACK, "Drop failed")
 	click(ui.rows[0].enabled)
-	click(ui.rows[1].enabled)
+	for i in range(1, 5):
+		click(ui.rows[i].enabled)
 	check(
-		ui.program.active_count() == 4 and ui.rows[1].enabled.button_pressed,
-		"Minimum module count lost"
+		ui.program.active_count() == 1 and ui.rows[4].enabled.button_pressed,
+		"Must retain the last active rule"
 	)
-	click(ui.rows[0].enabled)
+	for i in 4:
+		click(ui.rows[i].enabled)
 	click(ui.rows[5].enabled)
 	check(
-		ui.program.active_count() == 6 and ui.speed.text.contains("+20"),
-		"Editor throttle indicator"
+		ui.program.active_count() == 6 and ui.speed.text.contains("35 МГц"),
+		"Editor free clock indicator"
 	)
 	click(ui.rows[2].priority)
 	check(ui.program.slots[2].priority < 65, "Slider did not change priority")
@@ -209,9 +229,22 @@ func run() -> void:
 	ui.confirm()
 	check(not ui.visible and FileAccess.file_exists(path), "Editor save failed")
 	press(KEY_C)
-	ui.rows[0].priority.value = 72
-	ui.confirm()
-	check(stage.loadouts[0].custom.slots[0].priority == 72, "Could not overwrite saved board")
+	await process_frame
+	var old_priority: int = ui.program.slots[1].priority
+	await type_digits(ui.priority_input, "72")
+	click(ui.rows[1].grip)
+	await process_frame
+	check(ui.program.slots[1].priority == old_priority, "Previous edit spilled into next row")
+	await type_digits(ui.reserve_energy, "31")
+	# Press and release Save in a single frame without pressing Enter.
+	mouse(Vector2(935, 620), true)
+	mouse(Vector2(935, 620), false)
+	await process_frame
+	var written := Loadout.load_pair(path)
+	check(
+		written[0].custom.slots[0].priority == 72 and written[0].custom.slots[1].energy == 31,
+		"Uncommitted number on save"
+	)
 	var expected: Array = stage.loadouts[0].custom.slots.duplicate(true)
 	press(KEY_C)
 	click(ui.gallery_tab)

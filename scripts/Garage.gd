@@ -84,7 +84,7 @@ func _ready() -> void:
 		var info := label("", Rect2(x + 10, y + 26, 134, 23), 12, MUTED)
 		options.append({"button": cell, "title": title, "info": info})
 	hint = label("", Rect2(767, 333, 300, 34), 13, MUTED)
-	var captions := ["Масса", "Прочность", "Частота ЦПУ", "Темп шага", "Удар Л / П"]
+	var captions := ["Масса", "Прочность", "Нагрузка ЦПУ", "Темп шага", "Удар Л / П"]
 	for i in captions.size():
 		label(captions[i], Rect2(780, 377 + i * 25, 130, 24), 14, MUTED)
 		var stat := label("", Rect2(898, 377 + i * 25, 148, 24), 14)
@@ -100,7 +100,19 @@ func _ready() -> void:
 	button("Отмена  [Esc]", Rect2(728, 581, 132, 39), cancelled.emit)
 	paint(button("На ринг", Rect2(868, 581, 193, 39), accept_build.bind(false)), MINT, INK)
 	status = label("", Rect2(40, 625, 1014, 28), 14, MUTED)
+	module_button(Rect2(179, 31, 116, 38), open_modules)
+	add_modules(set_modules)
 	hide()
+
+
+func open_modules() -> void:
+	var socket: int = [0, 0, 1, 3, 1, 3, 5, 7, 5, 7][part]
+	module_panel.open(pair[selected], kit.title if kit.title else DEFAULTS[selected], null, socket)
+
+
+func set_modules(rack: Loadout.Rack) -> void:
+	pair[selected].modules = rack
+	refresh()
 
 
 func open(profiles: Array, bots: Array, file: String) -> void:
@@ -112,7 +124,9 @@ func open(profiles: Array, bots: Array, file: String) -> void:
 	archive.resize(10)
 	var source := path
 	if file == Loadout.FILE and not FileAccess.file_exists(source):
-		source = Loadout.PREVIOUS + ".garage"
+		source = Loadout.V3 + ".garage"
+		if not FileAccess.file_exists(source):
+			source = Loadout.PREVIOUS + ".garage"
 	if FileAccess.file_exists(source):
 		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))
 		if raw is Array and raw.size() == 10:
@@ -189,7 +203,9 @@ func refresh() -> void:
 	hint.text = "%s  ·  %s" % [Kit.CLASSES[floori(kit.models[part] / 2.0)], detail]
 	metrics[0].text = "%.1f кг" % kit.total()
 	metrics[1].text = "%d HP" % int(kit.total(true))
-	metrics[2].text = "%d МГц" % kit.clock()
+	var cost: int = pair[selected].make_chip().load_mhz(pair[selected].modules)
+	metrics[2].text = "%d / %d МГц" % [cost, kit.clock()]
+	metrics[2].add_theme_color_override("font_color", RED if cost > kit.clock() else MINT)
 	metrics[3].text = "%d%%" % roundi(kit.pace() * 100)
 	metrics[4].text = "%.1f / %.1f%%" % [kit.strike_cost(0), kit.strike_cost(1)]
 	chip.text = "Чип    ·    %s    →" % Loadout.chip_name(pair[selected].choice)

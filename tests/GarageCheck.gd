@@ -123,7 +123,10 @@ func run() -> void:
 	check(g.archive[0] == null, "Delete slot")
 	press(KEY_ESCAPE)
 	ring.start_bout(491)
-	check(is_equal_approx(ring.brains[0].throttle, 0.028), "Wrong CPU budget in fight")
+	check(
+		ring.brains[0].program.load_mhz() == 59 and is_zero_approx(ring.brains[0].throttle),
+		"Wrong CPU budget in fight"
+	)
 	press(KEY_G)
 	check(not g.visible, "Mid-fight garage access")
 	ring.judge.remaining = 0.1

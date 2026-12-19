@@ -93,6 +93,9 @@ const LINKS := {
 var zones := {}
 var disabled := false
 var faults := {}
+const Rack = preload("res://scripts/ModuleRack.gd")
+var modules := Rack.new()
+var repair_time := {}
 var cpu_heat := 0.
 var overloaded: bool:
 	get:
@@ -626,6 +629,8 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 			hp[zone] = clampi(carried_hp[zone], 0, capacity[zone])
 	disabled = false
 	faults = {}
+	modules = Rack.new()
+	repair_time.clear()
 	cpu_heat = 0.
 	live = false
 	held_guard = false
@@ -749,18 +754,52 @@ func wear(zone: StringName) -> float:
 	return 1. - float(hp[zone]) / capacity[zone]
 
 
+func passive_tick(dt: float) -> void:
+	if disabled or overloaded or not upright():
+		return
+	cpu_heat = maxf(0., cpu_heat - B.CPU_COOL_RATE * dt)
+	if Rack.PATCH not in modules.slots:
+		return
+	for zone in Rack.ZONES:
+		if not modules.has(zone, Rack.PATCH) or not working(zone) or hp[zone] >= capacity[zone]:
+			repair_time.erase(zone)
+			continue
+		var elapsed: float = repair_time.get(zone, 0.) + dt
+		var healed := floori((elapsed + .000001) / Rack.REPAIR_SECONDS)
+		if healed > 0:
+			hp[zone] = mini(capacity[zone], hp[zone] + healed)
+		repair_time[zone] = maxf(0., elapsed - healed * Rack.REPAIR_SECONDS)
+
+
+func powered_legs(id: int) -> int:
+	var count := 0
+	for zone in [&"LegL", &"LegR"]:
+		if modules.has(zone, id) and working(zone):
+			count += 1
+	return count
+
+
+func burst_cost() -> float:
+	return B.PUSH_COST / step_rate * (1. - .15 * powered_legs(Rack.SPRING))
+
+
 func failure_risk(zone: StringName) -> float:
 	var worn := wear(zone)
+	var factor := .5 if modules.has(zone, Rack.FUSE) else 1.
 	if zone in [&"ArmL", &"ArmR"]:
-		return B.ARM_FAILURE + B.ARM_WEAR_RISK * worn * worn
-	return B.LEG_FAILURE + B.LEG_WEAR_RISK * worn * worn
+		return (B.ARM_FAILURE + B.ARM_WEAR_RISK * worn * worn) * factor
+	return (B.LEG_FAILURE + B.LEG_WEAR_RISK * worn * worn) * factor
 
 
 func shock_resistance(zone: StringName) -> float:
 	var legs := maxf(wear(&"LegL"), wear(&"LegR"))
 	if not mobile():
 		legs = 1.
-	return sqrt(total_mass / 114.) * (1. - B.WORN_SHOCK * wear(zone) - B.SUPPORT_SHOCK * legs)
+	return (
+		(1. + .08 * powered_legs(Rack.STANCE))
+		* sqrt(total_mass / 114.)
+		* (1. - B.WORN_SHOCK * wear(zone) - B.SUPPORT_SHOCK * legs)
+	)
 
 
 func use_drive(zone: StringName, windup_time := 0.) -> bool:
@@ -833,6 +872,8 @@ func hit_zone(part: RigidBody3D) -> StringName:
 func apply_damage(zone: StringName, amount: float) -> int:
 	if disabled or hp.get(zone, 0) <= 0 or amount <= 0:
 		return 0
+	if modules.has(zone, Rack.PLATE) and working(zone):
+		amount *= .85
 	var damage := mini(hp[zone], maxi(1, roundi(amount)))
 	hp[zone] -= damage
 	if hp[zone] == 0:
@@ -930,7 +971,8 @@ func end_kick() -> void:
 
 func register_down() -> void:
 	# The referee records each fall once, including a late second fall.
-	cpu_heat = minf(100., cpu_heat + B.CPU_PER_DOWN + wear(&"Head") * B.CPU_HEAD_WEAR)
+	var heat := B.CPU_PER_DOWN + wear(&"Head") * B.CPU_HEAD_WEAR
+	cpu_heat = minf(100., cpu_heat + heat * (.75 if modules.has(&"Head", Rack.ECO) else 1.))
 	if overloaded:
 		disabled = true
 

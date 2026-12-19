@@ -3,6 +3,11 @@ extends RefCounted
 const B = preload("res://scripts/BalanceConfig.gd")
 const Loadout = preload("res://scripts/ChipLoadout.gd")
 
+var initial_modules: Loadout.Rack
+var modules: Loadout.Rack
+var packed: Array
+var original_heat: float
+var cooling := 0
 var choice: int
 var initial: Dictionary
 var capacity: Dictionary
@@ -13,7 +18,14 @@ var cpu_heat: float
 var remaining := B.REPAIR_POINTS
 
 
-func _init(robot, equipped: int) -> void:
+func _init(robot, equipped: int, profile: Loadout = null) -> void:
+	packed = profile.pack() if profile else [equipped]
+	modules = robot.modules.copy()
+	original_heat = robot.cpu_heat
+	for i in modules.slots.size():
+		if robot.hp[Loadout.Rack.zone_at(i)] <= 0:
+			modules.put(i, Loadout.Rack.EMPTY)
+	initial_modules = modules.copy()
 	choice = equipped
 	initial_faults = robot.faults.duplicate()
 	faults = initial_faults.duplicate()
@@ -45,6 +57,34 @@ func toggle_restart(zone: StringName) -> void:
 		remaining -= B.RESTART_COST
 
 
+func cool(delta: int) -> void:
+	var change := clampi(
+		delta, -cooling, mini(remaining, ceili(original_heat / B.CPU_REPAIR) - cooling)
+	)
+	cooling += change
+	remaining -= change
+	cpu_heat = maxf(0., original_heat - cooling * B.CPU_REPAIR)
+
+
+func choices() -> Array:
+	return packed.slice(0, modules.capacity())
+
+
+func replace_modules(rack: Loadout.Rack) -> bool:
+	if rack.capacity() > packed.size() or rack.changes(initial_modules) > B.MODULE_SWAPS:
+		return false
+	var valid := Loadout.Rack.decode(rack.slots)
+	if valid.slots != rack.slots:
+		return false
+	for i in rack.slots.size():
+		if rack.slots[i] and health[Loadout.Rack.zone_at(i)] <= 0:
+			return false
+	modules = valid
+	if choice not in choices():
+		choice = packed[0]
+	return true
+
+
 func select_chip(index: int) -> void:
-	if index >= 0 and index <= Loadout.CUSTOM:
+	if index in choices():
 		choice = index
