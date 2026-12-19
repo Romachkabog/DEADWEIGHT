@@ -28,7 +28,7 @@ func press(key: Key) -> void:
 
 func count(judge: Ref, upright: Array, ticks: int) -> void:
 	for tick in ticks:
-		judge.tick(DT, upright, [true, true])
+		judge.tick(DT, upright, [true, true], [not upright[0], not upright[1]])
 
 
 func referee_cases() -> void:
@@ -38,8 +38,11 @@ func referee_cases() -> void:
 	var stopped := judge.remaining
 	count(judge, [false, true], 500)
 	check(
-		judge.remaining == stopped and judge.score == [0, B.KNOCKDOWN_POINTS],
-		"Count or score advanced twice"
+		(
+			is_equal_approx(judge.remaining, stopped - 500 * DT)
+			and judge.score == [0, B.KNOCKDOWN_POINTS]
+		),
+		"Round clock drift or duplicate knockdown credit"
 	)
 	count(judge, [true, true], 1)
 	check(judge.phase == Ref.Phase.FIGHT, "No restart after recovery")
@@ -144,7 +147,7 @@ func run() -> void:
 		)
 		var closest := start
 		var previous := Ref.Phase.INTRO
-		var paused := 0.0
+		var last_time := 0.0
 		var hits := 0
 		for tick in 31000:
 			await physics_frame
@@ -158,10 +161,13 @@ func run() -> void:
 			if judge.phase == Ref.Phase.COUNT:
 				if previous == Ref.Phase.COUNT:
 					check(
-						paused == judge.remaining and hits == stage.landed[0] + stage.landed[1],
-						"Hit or time during count"
+						(
+							is_equal_approx(last_time - DT, judge.remaining)
+							and hits == stage.landed[0] + stage.landed[1]
+						),
+						"Hit or frozen clock during count"
 					)
-				paused = judge.remaining
+				last_time = judge.remaining
 				hits = stage.landed[0] + stage.landed[1]
 			previous = judge.phase
 			if judge.phase == Ref.Phase.FINISHED:

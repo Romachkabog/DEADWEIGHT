@@ -163,10 +163,10 @@ func sample(bots: Array, ring: Ring, dt: float, exchange: bool) -> Array:
 static func apply(bot: Rig, hit: Crash) -> void:
 	var shock := (
 		hit.zone == &"Head"
-		and bot.upright()
+		and not bot.disabled
 		and hit.impulse >= B.HEAD_SHOCK * bot.shock_resistance(hit.zone)
 		and hit.amount >= B.CRASH_HEAD_WEAR
 	)
 	hit.damage = bot.apply_damage(hit.zone, hit.amount)
-	if hit.damage > 0 and shock and bot.upright():
-		bot.knock_down()
+	if hit.damage > 0 and shock:
+		bot.head_impact()

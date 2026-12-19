@@ -119,7 +119,7 @@ func draw_frame(frame: float, dt: float, cut := false, hold := false) -> void:
 		lens.focus = (a + b) * Vector3(.5, 0, .5)
 		lens.angle = atan2(a.z - b.z, b.x - a.x)
 		lens.zoom = clampf(.86 + a.distance_to(b) * .1, 1., 1.55)
-	lens.frame(camera, a, b, dt, hold, true, count > 0, count == -1)
+	lens.frame(camera, a, b, dt, hold, true, count > 0, count in [-1, Tape.SAVE_STATUS])
 	var sample := int(frame)
 	var next := mini(sample + 1, tape.board.size() - 1)
 	var blend := frame - sample if tape.board[next].x == info.x else 0.
@@ -134,6 +134,10 @@ func draw_frame(frame: float, dt: float, cut := false, hold := false) -> void:
 	status.text = "ПОВТОР"
 	if count > 0:
 		status.text = "НОКДАУН   %d / 10" % mini(10, count - 1)
+	elif count == Tape.FALL_STATUS:
+		status.text = "ПАДЕНИЕ"
+	elif count == Tape.SAVE_STATUS:
+		status.text = "ГОНГ · СПАСЕНИЕ"
 	elif count == -1:
 		status.text = "ГОНГ"
 	elif count < 0:

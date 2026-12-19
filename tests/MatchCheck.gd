@@ -42,10 +42,8 @@ func bell_cases() -> void:
 	var judge := Ref.new()
 	judge.phase = Phase.FIGHT
 	judge.remaining = DT
-	for tick in 60:
-		judge.tick(DT, [false, true], [true, true])
-	check(judge.phase == Phase.COUNT and judge.records.is_empty(), "Bell interrupted knockdown")
-	judge.tick(DT, [true, true], [true, true])
+	judge.tick(DT, [false, true], [true, true], [true, false])
+	check(judge.saved_by_bell and judge.elapsed == 0, "Count continued after bell")
 	check(
 		judge.phase == Phase.RETURNING and judge.records[0].downs == [1, 0],
 		"Missing last-tick knockdown"
@@ -56,9 +54,9 @@ func bell_cases() -> void:
 		judge.knockdowns == [0, 0] and judge.score == [0, B.KNOCKDOWN_POINTS], "Wrong round reset"
 	)
 	judge.phase = Phase.FIGHT
-	judge.remaining = DT
+	judge.remaining = 11.
 	for tick in 1201:
-		judge.tick(DT, [true, false], [true, true])
+		judge.tick(DT, [true, false], [true, true], [false, true])
 	check(
 		judge.phase == Phase.FINISHED and judge.winner == 0 and judge.records.size() == 2,
 		"Early KO sent fighters to corner"

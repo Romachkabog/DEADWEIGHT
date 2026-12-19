@@ -117,7 +117,7 @@ func run() -> void:
 	)
 	press(KEY_C)
 	check(s.broadcast.mode == Lens.TV and not s.editor.visible, "C in fight")
-	s.rig.knock_down()
+	s.rig.head_impact()
 	for i in 8:
 		await physics_frame
 	s.pause_button.pressed.emit()

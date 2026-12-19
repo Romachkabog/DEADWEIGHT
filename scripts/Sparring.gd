@@ -321,7 +321,7 @@ func _physics_process(dt: float) -> void:
 		for bot in bots:
 			bot.passive_tick(dt)
 		resolve_impacts(dt)
-	elif judge.phase == Phase.COUNT:
+	elif judge.phase in [Phase.COUNT, Phase.RECOVERY]:
 		resolve_crashes(collisions.sample(bots, ring_physics, dt, false))
 	elif judge.phase == Phase.INTRO:
 		collisions.snapshot(bots, ring_physics)
@@ -330,7 +330,12 @@ func _physics_process(dt: float) -> void:
 	var count_second := floori(judge.elapsed)
 	var left_down: int = judge.knockdowns[0]
 	var right_down: int = judge.knockdowns[1]
-	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
+	judge.tick(
+		dt,
+		[rig.upright(), rival.upright()],
+		[has_hands(rig), has_hands(rival)],
+		[rig.head_shock, rival.head_shock]
+	)
 	if judge.knockdowns[0] > left_down or judge.knockdowns[1] > right_down:
 		tape.mark(
 			"Двойной нокдаун" if judge.double_down else "Нокдаун",
@@ -340,13 +345,30 @@ func _physics_process(dt: float) -> void:
 		rig.register_down()
 	if judge.knockdowns[1] > right_down:
 		rival.register_down()
+	# The bell interrupts a count, but cannot restore a destroyed chassis
+	# or a CPU that has already shut down permanently.
+	if judge.phase != Phase.FINISHED and (rig.disabled or rival.disabled):
+		if (
+			judge.phase == Phase.RETURNING
+			or (rig.disabled and not rig.overloaded)
+			or (rival.disabled and not rival.overloaded)
+		):
+			judge.saved_by_bell = false
+			judge.finish(
+				-1 if rig.disabled and rival.disabled else int(rig.disabled),
+				"Двойной нокаут" if rig.disabled and rival.disabled else "Нокаут"
+			)
 	if sounds:
 		if previous == Phase.INTRO:
 			if judge.phase == Phase.FIGHT:
 				ring_bell()
 			elif ceili(judge.intro) < intro_second:
 				sounds.play(RingAudio.Cue.READY, -10, 1.12)
-		elif previous == Phase.COUNT and floori(judge.elapsed) > count_second:
+		elif (
+			previous == Phase.COUNT
+			and judge.phase == Phase.COUNT
+			and floori(judge.elapsed) > count_second
+		):
 			var urgent := judge.elapsed >= 8.0
 			sounds.play(RingAudio.Cue.COUNT, -7 if urgent else -10, 1.25 if urgent else 1.0)
 	for bot in bots:
@@ -370,7 +392,7 @@ func _physics_process(dt: float) -> void:
 	for i in 2:
 		if judge.phase == Phase.FIGHT:
 			brains[i].decide(bots[i], bots[1 - i], dt)
-		elif judge.phase == Phase.COUNT:
+		elif judge.phase in [Phase.COUNT, Phase.RECOVERY]:
 			brains[i].step_aside(bots[i], bots[1 - i])
 		else:
 			brains[i].stop(bots[i])
@@ -424,7 +446,10 @@ func resolve_impacts(dt := 1. / 120.) -> void:
 				)
 			)
 		):
-			other.knock_down()
+			if hit.zone == &"Head":
+				other.head_impact()
+			else:
+				other.knock_down()
 	resolve_crashes(crashes)
 
 
@@ -713,7 +738,7 @@ func _input(event: InputEvent) -> void:
 
 
 func can_pause() -> bool:
-	return judge.phase in [Phase.INTRO, Phase.FIGHT, Phase.COUNT]
+	return judge.phase in [Phase.INTRO, Phase.FIGHT, Phase.COUNT, Phase.RECOVERY]
 
 
 func toggle_pause() -> void:
@@ -860,7 +885,9 @@ func update_board() -> void:
 	time_label.text = "%02d:%02d" % [floori(clock_seconds / 60.0), clock_seconds % 60]
 	for item in [garage_button, editor_button, start_button]:
 		item.visible = setup_allowed()
-	leave_button.visible = judge.phase in [Phase.FIGHT, Phase.INTRO, Phase.COUNT, Phase.FINISHED]
+	leave_button.visible = (
+		judge.phase in [Phase.FIGHT, Phase.INTRO, Phase.COUNT, Phase.RECOVERY, Phase.FINISHED]
+	)
 	leave_button.text = "[R] Новый бой" if judge.phase == Phase.FINISHED else "[R] Прервать бой"
 	start_button.text = ("[Пробел] Реванш" if judge.phase == Phase.FINISHED else "[Пробел] Бой")
 	callout.add_theme_color_override("font_color", WHITE)
@@ -877,16 +904,25 @@ func update_board() -> void:
 			callout.text = last_hit if last_time > 0 else "Бой"
 			if landed[0] + landed[1] > 0:
 				result.text = "Попадания   %d  /  %d" % landed
+		Phase.RECOVERY:
+			callout.text = (
+				"Оба бойца упали"
+				if not rig.upright() and not rival.upright()
+				else "Падение · %s" % names[int(rig.upright())]
+			)
+			result.text = last_hit if last_time > 0 else "Возвращение в стойку"
 		Phase.RETURNING:
 			callout.text = "Гонг  ·  Раунд %d завершён" % judge.round_number
 			result.text = "По углам" if judge.round_number < judge.round_limit else "Решение судей"
+			if judge.saved_by_bell:
+				result.text = "Гонг прервал отсчёт"
 		Phase.COUNT:
 			var index := 0 if judge.clocks[0] >= judge.clocks[1] else 1
 			var down_name: String = "Оба бойца" if judge.double_down else names[index]
 			callout.text = (
 				"Нокдаун  ·  %s  ·  %d / 10" % [down_name, mini(10, floori(judge.elapsed))]
 			)
-			result.text = last_hit if last_time > 0 else "Время раунда остановлено"
+			result.text = last_hit if last_time > 0 else "Раунд продолжается"
 			if rig.overloaded or rival.overloaded:
 				result.text = "Перегрузка ЦПУ"
 			if judge.counted[0] and judge.counted[1] and not judge.double_down:
@@ -921,7 +957,7 @@ func _process(dt: float) -> void:
 		rival.pelvis.global_position,
 		dt,
 		match_paused,
-		judge.phase in [Phase.FIGHT, Phase.COUNT],
+		judge.phase in [Phase.FIGHT, Phase.COUNT, Phase.RECOVERY],
 		judge.phase == Phase.COUNT,
 		judge.phase == Phase.RETURNING
 	)

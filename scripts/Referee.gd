@@ -1,7 +1,7 @@
 extends RefCounted
 
 const B = preload("res://scripts/BalanceConfig.gd")
-enum Phase { READY, INTRO, FIGHT, COUNT, RETURNING, CORNER, FINISHED }
+enum Phase { READY, INTRO, FIGHT, RECOVERY, COUNT, RETURNING, CORNER, FINISHED }
 
 var phase := Phase.READY
 var round_number := 1
@@ -15,6 +15,7 @@ var hits := [0, 0]
 var damage := [0, 0]
 var intro := 0.0
 var clocks := [0.0, 0.0]
+var saved_by_bell := false
 var double_down := false
 var elapsed: float:
 	get:
@@ -62,18 +63,24 @@ func next_round() -> void:
 	clocks = [0.0, 0.0]
 	counted = [false, false]
 	double_down = false
+	saved_by_bell = false
 	corner_left = 0.0
 	start()
 
 
 func finish(index: int, reason: String) -> void:
-	record_round()
+	if phase != Phase.RETURNING:
+		record_round()
 	phase = Phase.FINISHED
 	winner = index
 	verdict = reason
 
 
 func bell() -> void:
+	saved_by_bell = counted[0] or counted[1]
+	clocks = [0., 0.]
+	counted = [false, false]
+	double_down = false
 	record_round()
 	phase = Phase.RETURNING
 
@@ -90,7 +97,7 @@ func after_walk() -> void:
 		verdict = "По очкам"
 
 
-func tick(dt: float, upright: Array, armed: Array) -> void:
+func tick(dt: float, upright: Array, armed: Array, shocks: Array = [false, false]) -> void:
 	if phase == Phase.CORNER:
 		corner_left = maxf(0, corner_left - dt)
 		return
@@ -99,50 +106,47 @@ func tick(dt: float, upright: Array, armed: Array) -> void:
 		if intro <= 0:
 			phase = Phase.FIGHT
 		return
-	if phase == Phase.FIGHT:
-		remaining = maxf(0, remaining - dt)
-		if remaining < 0.000001:
-			remaining = 0
-		if not upright[0] or not upright[1]:
-			phase = Phase.COUNT
-			clocks = [0.0, 0.0]
-			counted = [false, false]
-			double_down = false
-		elif not armed[0] or not armed[1]:
-			finish(-1 if not armed[0] and not armed[1] else int(armed[1]), "ТКО · Потеря обеих рук")
-		elif remaining <= 0:
-			bell()
-	if phase != Phase.COUNT:
+	if phase not in [Phase.FIGHT, Phase.RECOVERY, Phase.COUNT]:
 		return
-	# A late fall during the other boxer's recovery starts its own count.
+	remaining = maxf(0., remaining - dt)
+	if remaining < .000001:
+		remaining = 0.
+	if not armed[0] or not armed[1]:
+		finish(-1 if not armed[0] and not armed[1] else int(armed[1]), "ТКО · Потеря обеих рук")
+		return
+
+	# A fall during a count only starts another clock on a genuine head impact.
 	for i in 2:
-		if not upright[i] and not counted[i]:
+		if not upright[i] and shocks[i] and not counted[i]:
 			counted[i] = true
 			knockdowns[i] += 1
 			score[1 - i] += B.KNOCKDOWN_POINTS
 			if counted[1 - i] and clocks[1 - i] <= B.DOUBLE_WINDOW:
 				double_down = true
+	# A last-tick hit counts, but the bell wins a tie with the ten count.
+	if remaining <= 0.:
+		bell()
+		return
 	for i in 2:
 		if counted[i]:
 			clocks[i] += dt
-	if elapsed < B.DOUBLE_WINDOW:
-		return
 	if double_down:
+		phase = Phase.COUNT
 		if upright[0] or upright[1]:
 			finish(-1 if upright[0] and upright[1] else int(upright[1]), "Двойной нокдаун")
-		elif elapsed >= B.COUNT_LIMIT:
+		elif elapsed + .000001 >= B.COUNT_LIMIT:
 			finish(-1, "Двойной нокаут")
 		return
 	for i in 2:
 		if upright[i]:
 			counted[i] = false
-			clocks[i] = 0.0
-		elif clocks[i] >= B.COUNT_LIMIT:
+			clocks[i] = 0.
+		elif clocks[i] + .000001 >= B.COUNT_LIMIT:
 			finish(1 - i, "Нокаут")
 			return
-	if upright[0] and upright[1]:
+	if counted[0] or counted[1]:
+		phase = Phase.COUNT
+	elif upright[0] and upright[1]:
 		phase = Phase.FIGHT
-		if not armed[0] or not armed[1]:
-			finish(-1 if not armed[0] and not armed[1] else int(armed[1]), "ТКО · Потеря обеих рук")
-		elif remaining <= 0:
-			bell()
+	else:
+		phase = Phase.RECOVERY

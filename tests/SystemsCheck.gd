@@ -189,7 +189,7 @@ func corner_and_ko() -> void:
 	check(a.hp.ArmR == 21 + B.REPAIR_POINTS - B.RESTART_COST, "Restart changed HP")
 	a.cpu_heat = 100. - a.kit.heat_gain(0.)
 	j.phase = stage.Phase.FIGHT
-	a.knock_down()
+	a.head_impact()
 	for i in 1250:
 		await physics_frame
 		if j.phase == stage.Phase.FINISHED:

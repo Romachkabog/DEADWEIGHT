@@ -18,6 +18,8 @@ const PARTS := [
 	"FootR"
 ]
 const WIDTH := 26
+const FALL_STATUS := -10
+const SAVE_STATUS := -11
 const Phase = preload("res://scripts/Referee.gd").Phase
 const Hardware = preload("res://scripts/RingPhysics.gd")
 var hardware: Hardware
@@ -89,8 +91,10 @@ func capture(judge, final := false) -> void:
 			status = 1 + floori(judge.elapsed)
 		Phase.INTRO:
 			status = -1 - ceili(judge.intro)
+		Phase.RECOVERY:
+			status = FALL_STATUS
 		Phase.RETURNING:
-			status = -1
+			status = SAVE_STATUS if judge.saved_by_bell else -1
 	counts.append(status)
 
 

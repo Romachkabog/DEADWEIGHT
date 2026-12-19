@@ -97,6 +97,7 @@ const Rack = preload("res://scripts/ModuleRack.gd")
 var modules := Rack.new()
 var repair_time := {}
 var reserve_used := false
+var head_shock := false
 var cpu_heat := 0.
 var overloaded: bool:
 	get:
@@ -648,6 +649,7 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 	reserve_used = false
 	repair_time.clear()
 	cpu_heat = 0.
+	head_shock = false
 	live = false
 	held_guard = false
 	failure_time = -1.
@@ -1023,12 +1025,21 @@ func end_kick() -> void:
 
 
 func register_down() -> void:
-	# The referee records each fall once, including a late second fall.
+	# The referee records each confirmed head shock once.
 	var worn := wear(&"Head")
 	var heat := modules.heat_gain(worn) if kit else B.CPU_PER_DOWN + worn * B.CPU_HEAD_WEAR
 	cpu_heat = minf(100., cpu_heat + heat)
 	if overloaded:
 		disabled = true
+
+
+func head_impact() -> void:
+	if disabled or head_shock:
+		return
+	head_shock = true
+	# A hard landing can turn a slip into a knockdown without replaying the fall.
+	if upright():
+		knock_down()
 
 
 func knock_down() -> void:
@@ -1056,6 +1067,8 @@ func ram_twist(enabled: bool) -> void:
 
 
 func change_phase(next: Phase) -> void:
+	if next == Phase.RECOVERED:
+		head_shock = false
 	if next == Phase.FALLING:
 		reset_drive()
 	if kit:
