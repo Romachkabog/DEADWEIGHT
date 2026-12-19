@@ -85,6 +85,11 @@ func charge(profile: int, distance: float, guard := false) -> void:
 				"Guard failed to absorb drive"
 			)
 			return
+		var forward := Vector3.RIGHT
+		check(
+			a.torso.global_basis.z.dot(forward) > .84 and hit.zone == &"Torso",
+			"Ram did not enter side-on into the chest"
+		)
 		var before := momentum(a)
 		var target := momentum(b)
 		hit.resolve(a, b)

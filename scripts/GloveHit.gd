@@ -187,7 +187,7 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 		source.apply_impulse(frame - drive, impact - source.global_position)
 	attacker.connected = true
 	attacker.remember(Rig.Outcome.BLOCKED if blocked else Rig.Outcome.LANDED)
-	attacker.contact_response(blocked)
+	attacker.contact_response(blocked, source)
 	var wear_impulse := impulse
 	if attacker.dueling and attacker.power_stroke():
 		wear_impulse -= maxf(0., impulse - B.ARMOR_YIELD) * (1. - B.ARMOR_WEAR)

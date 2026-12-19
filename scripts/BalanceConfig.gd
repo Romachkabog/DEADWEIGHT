@@ -146,6 +146,12 @@ const FIGHT_LIMIT := 10.0
 # Follow-through actuator. Multipliers are additional to the actual normal impulse.
 const MIN_HAND_CONTACT := 2.4
 const PUNCH_HOLD := .094
+# Release the compressed limb before it can rake past the point of contact.
+const CONTACT_GRIP := .72
+const GRIP_HOLD := .084
+const CONTACT_BRAKE := 22.
+const LIMB_BRACE := .055
+const LIMB_RECOVER := .175
 const STRAIGHT_ALIGNMENT := .42
 const BOXING_THRUST := 5.4
 const BOXING_SPEED := .94
@@ -167,6 +173,16 @@ const RUN_PACE := 2.30
 const RUN_ACCEL := 7.6
 const RUN_LIMIT := 1.85
 const RUN_COST := 8.
+# The run-up and the striking motion have separate activation conditions.
+const MIN_RUN_TRAVEL := .20
+const MIN_RUN_SPEED := .65
+const RUSH_LANE := .245
+const BUTT_LANE := .155
+const BOX_TWIST := .82
+const RAM_TWIST := 1.24
+const RAM_LANE := .26
+const HEAD_STEP := .86
+const HEAD_STEP_LIMIT := .72
 const HEAD_COST := 23.
 const HEAD_RANGE := .99
 const MIN_HEAD_RATIO := .38
