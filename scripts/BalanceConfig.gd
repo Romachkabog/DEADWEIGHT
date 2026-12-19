@@ -146,6 +146,9 @@ const FIGHT_LIMIT := 10.0
 # Follow-through actuator. Multipliers are additional to the actual normal impulse.
 const MIN_HAND_CONTACT := 2.4
 const PUNCH_HOLD := .094
+const STRAIGHT_ALIGNMENT := .42
+const BOXING_THRUST := 5.4
+const BOXING_SPEED := .94
 const BODY_DRIVE := .36
 const JAB_DRIVE := 1.15
 const CROSS_DRIVE := 1.5
@@ -168,7 +171,16 @@ const HEAD_COST := 23.
 const HEAD_RANGE := .99
 const MIN_HEAD_RATIO := .38
 const HEAD_DRIVE := 1.25
-const RAM_DRIVE := 2.00
+# Shoulder drive is limited both by the measured collision and by the
+# momentum available along the approach. Contact with a guard yields early.
+const RAM_DRIVE := 9.
+const RAM_TRANSFER := .31
+const RAM_LIMIT := 54.
+const RAM_GUARD := .36
+const RAM_FRAME_SHARE := .82
+const RAM_MIN_SPEED := .95
+const RAM_MIN_CLOSING := .65
+const RAM_ALIGNMENT := .42
 const HEAD_RECOIL := .38
 const WITHDRAW_RANGE := 1.06
 const KICK_COST := 32.
@@ -206,6 +218,9 @@ const WORN_SHOCK := .28
 const SUPPORT_SHOCK := .12
 # The manual impact stand still accelerates destruction tests.
 const MATCH_DAMAGE_FACTOR := .17
+# Above this load a larger fraction of the stroke moves the chassis.
+const ARMOR_YIELD := 32.
+const ARMOR_WEAR := .42
 const COUNT_LIMIT := 10.0
 const DOUBLE_WINDOW := 0.15
 const KNOCKDOWN_POINTS := 10

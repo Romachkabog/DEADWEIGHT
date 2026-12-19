@@ -254,6 +254,10 @@ func drive_waist(reach: float) -> void:
 	var twist := B.TWIST * reach - 0.105 * windup
 	if kit:
 		twist = Punch.twist(technique, hand == "R", reach, windup)
+		if power_stroke():
+			# The shoulder winds back during the draw, then comes through
+			# with the hip. Keep the short lead distinct from the rear cross.
+			twist += Punch.transfer(technique, hand == "R", reach, windup, hip_drive)
 		if attacking and technique == Punch.LARIAT:
 			twist += .36 * hip_drive + .12 * lariat_carry(reach)
 	elif low_target:
@@ -262,6 +266,10 @@ func drive_waist(reach: float) -> void:
 	if attacking and not low_target and technique in [Punch.STRAIGHT, Punch.RUSH, Punch.STEP_JAB]:
 		twist += .16 * hip_drive
 	var roll := clampf(-pelvis.basis.y.z * 1.1, -B.COUNTER_LEAN, B.COUNTER_LEAN)
+	if power_stroke():
+		# The hip and chest overlap through impact, but the waist itself has
+		# a finite range. Keep the chin behind the striking shoulder.
+		twist = clampf(twist, -.48, .72)
 	var correction := Basis.IDENTITY
 	if kit and upright():
 		# Counter-roll in the moving hip frame, even when facing the ropes.
@@ -273,14 +281,16 @@ func drive_waist(reach: float) -> void:
 			)
 		)
 		roll = feet.slip * B.DODGE_ROLL
+		if power_stroke() and high_target and technique in [Punch.STRAIGHT, Punch.STEP_JAB]:
+			roll += (.13 * reach + .16 * shoulder_drive) * (1 if hand == "R" else -1)
 		if stagger > 0.:
 			roll += recoil_side * recoil_angle()
 	if kit and upright() and not attacking:
 		twist = (feet.twist + .33 * feet.slip) * (1 if hand == "R" else -1)
 	if upright() and shoulder_entry > 0.:
 		# Bring the right shoulder across the centre and keep the visor to its left.
-		twist = lerpf(twist, .57 * (1 if hand == "R" else -1), shoulder_entry)
-		roll += shoulder_entry * .26
+		twist = lerpf(twist, .59 * (1 if hand == "R" else -1), shoulder_entry)
+		roll += shoulder_entry * .275
 	var target := (
 		correction
 		* Basis.from_euler(Vector3(roll, twist * (1 if hand == "R" else -1), targets["Torso"]))
@@ -299,7 +309,7 @@ func drive_waist(reach: float) -> void:
 		if upright() and not (attacking and Punch.uses_head(technique)):
 			gaze = clampf(angle_difference(torso.rotation.y, heading), -.48, .48)
 			bank = -roll * .15
-		bank -= shoulder_entry * .10
+		bank += shoulder_entry * .09
 		var goal := Basis.from_euler(Vector3(bank, gaze, targets.Head - targets.Torso))
 		servo(neck, torso.basis.inverse() * head.basis, goal, B.GUARD_GAIN * drive_rate(&"Head"))
 	for side in shoulders:
@@ -323,6 +333,10 @@ func drive_waist(reach: float) -> void:
 				and not Punch.charge(technique)
 			):
 				swing *= Basis(Vector3.UP, arm_roll)
+			if side == "R" and shoulder_entry > 0. and not yielding:
+				# Fold the forearm across the lower ribs and lead with
+				# the shoulder. Keep the elbow behind the pad.
+				swing *= Basis(Vector3.UP, 1.14 * shoulder_entry)
 			goal = torso.basis.inverse() * pelvis.basis * swing
 		servo(
 			shoulders[side],
@@ -1034,6 +1048,18 @@ func hand_planted(side: String) -> bool:
 	return false
 
 
+func power_stroke() -> bool:
+	return (
+		kit != null
+		and attacking
+		and not low_target
+		and (
+			technique
+			in [Punch.STRAIGHT, Punch.STEP_JAB, Punch.HOOK, Punch.UPPERCUT, Punch.OVERHAND]
+		)
+	)
+
+
 func stabilize() -> void:
 	var tilt := pelvis.global_basis.y.cross(Vector3.UP)
 	var spin := pelvis.angular_velocity.slide(Vector3.UP)
@@ -1100,6 +1126,24 @@ func stabilize() -> void:
 			var support_factor := 1. - smoothstep(.16, .33, tilt.length())
 			pelvis.apply_central_force(forward * total_mass * traction * support_factor)
 		var turn := wrapf(heading - pelvis.rotation.y, -PI, PI)
+		if power_stroke() and not yielding and mobile() and Motion.supported(self):
+			# Load towards the striking side, then turn the hip ahead of the fist.
+			# Traction ends on contact. The torso can still follow the strike.
+			var lead := hand == "R"
+			var pivot := extension + minf(hip_drive, 1. - extension) - .65 * windup
+			turn += (.104 if lead else -.158) * pivot
+			if release_time < 0. and stagger <= 0.:
+				var axis := pelvis.global_basis.x.slide(Vector3.UP).normalized()
+				var pressure := (
+					smoothstep(0., .09, strike_time) * (1. - smoothstep(.68, 1., extension))
+				)
+				if technique == Punch.OVERHAND:
+					pressure *= smoothstep(.12, .28, strike_time)
+				var room := clampf((B.BOXING_SPEED - chassis_velocity().dot(axis)) * 2., 0., 1.)
+				var load := axis * total_mass * B.BOXING_THRUST * pressure * room
+				var upper := 0. if technique == Punch.HOOK else .50
+				pelvis.apply_central_force(load * (1. - upper))
+				torso.apply_central_force(load * upper)
 		# Large soles resist yaw. A pivot unloads alternating heels while the
 		# drive budget scales with the weight supported by the remaining foot.
 		var scale_turn := clampf(total_mass / 106., .87, 1.58)
@@ -1157,9 +1201,9 @@ func box_arm(side: String, reach: float) -> void:
 		# the cheek. The elbow opens on the backswing and folds on the return.
 		var pose := Punch.Clips.pose(Punch.Clips.ARM_SWING, .5 - .5 * pump)
 		if lead:
-			pose = pose.lerp(Vector3(-.83, -.24, .06), shoulder_entry)
+			pose = pose.lerp(Vector3(-1.01, 1.42, .11), shoulder_entry)
 		else:
-			pose = pose.lerp(Vector3(.27, 2.78, -.87), shoulder_entry)
+			pose = pose.lerp(Vector3(.37, 2.85, -.84), shoulder_entry)
 		pose = pose.lerp(Vector3(-1.04, -.59, .06), head_sweep)
 		var guard := smoothstep(0., 1., entry_guard)
 		upper = lerpf(upper, pose.x, guard)
@@ -1182,8 +1226,13 @@ func box_arm(side: String, reach: float) -> void:
 		)
 		if high_target and technique == Punch.STRAIGHT and not lead:
 			pitch_bias += .022
-		var angle := atan2(offset.y, horizontal) + pitch_bias
 		var aim_yaw := clampf(atan2(-offset.z, offset.x), -.98, .98)
+		if technique == Punch.STRAIGHT and not high_target and not low_target:
+			# The loaded shoulder rotates inwards. Aim under the guard
+			# without crossing the line to the far elbow.
+			pitch_bias -= .105
+			aim_yaw -= sign_z * .10
+		var angle := atan2(offset.y, horizontal) + pitch_bias
 		if technique == Punch.CHECK_HOOK:
 			aim_yaw += sign_z * maxf(0., kit.fist_width(int(lead)) - .167) * 3.5
 		if technique == Punch.HOOK:
@@ -1270,7 +1319,11 @@ func aim(reach: float) -> void:
 		rebrace = Punch.Clips.pose(Punch.Clips.REBRACE, cycle / 1.45) * tuck
 	var ram := Vector3.ZERO
 	if attacking and technique == Punch.RAM:
-		ram = Punch.Clips.pose(Punch.Clips.RAM, reach)
+		# A clean collision closes the hit window before the drive is
+		# finished. Keep the legs and chest on their own time track.
+		ram = Punch.Clips.pose(Punch.Clips.RAM, strike_time / .42)
+		if outcome == Outcome.BLOCKED:
+			ram *= 1. - smoothstep(0., .10, strike_time - release_time)
 	if low_target and attacking:
 		tuck = (
 			smoothstep(0, 0.43 if kit else 0.34, strike_time)
@@ -1284,6 +1337,8 @@ func aim(reach: float) -> void:
 		targets["Torso"] += .12 * absf(feet.slip) - .058 * shoulder_drive
 		targets["Torso"] -= (0.078 + 0.065 * reach) * (1. - relaxed)
 		targets["Torso"] -= .032 * walk_load * (1. - feet.sprint)
+		if power_stroke():
+			targets["Torso"] -= .048 * reach + .056 * hip_drive
 		if attacking and technique == Punch.UPPERCUT:
 			targets["Torso"] += .09 * reach - .10 * windup
 		elif attacking and not high_target and not low_target:
@@ -1292,10 +1347,11 @@ func aim(reach: float) -> void:
 	targets["Head"] = 0.0
 	if kit and upright():
 		if running:
-			targets["Torso"] -= .13 if short_entry else .355 * feet.sprint + .035 * shoulder_entry
+			targets["Torso"] -= .13 if short_entry else .355 * feet.sprint + .14 * shoulder_entry
+			targets["Head"] = .20 * shoulder_entry
 		elif attacking and technique == Punch.RAM:
-			targets["Torso"] = -.08 - .44 * shoulder_entry - .15 * ram.x
-			targets["Head"] = .25 * shoulder_entry
+			targets["Torso"] = -.08 - .49 * shoulder_entry - .09 * ram.x
+			targets["Head"] = .20 * shoulder_entry + .07 * ram.x
 		elif attacking and technique == Punch.HEADBUTT:
 			targets["Torso"] = -.195 + .08 * windup - .478 * reach
 			targets["Head"] = -.046 + .12 * windup - .92 * reach
@@ -1396,6 +1452,8 @@ func aim(reach: float) -> void:
 			height = maxf(
 				height - .105 * windup, minf(height, pelvis.position.y - B.ANKLE_Y - .032)
 			)
+		elif power_stroke() and high_target:
+			height -= .028 * knee_load
 		elif kit and attacking and not low_target and not high_target:
 			height -= .041 * (.5 * windup + reach) + .038 * knee_load
 		if kit and upright() and low_target and attacking:
@@ -1420,6 +1478,12 @@ func aim(reach: float) -> void:
 					minf(height, pelvis.position.y - B.ANKLE_Y - .032)
 				)
 			var lateral := feet.offset.y * sign_z + feet.transfer - feet.slip * B.DODGE_SHIFT
+			if shoulder_entry > 0.:
+				# Load both knees under the pad. Keep the rear boot back and
+				# extend it into the drive without raising the head first.
+				height -= .041 * shoulder_entry - .030 * ram.y
+				x -= (.018 if front else .084) * shoulder_entry
+				lateral -= .082 * shoulder_entry
 			if attacking and technique == Punch.LARIAT:
 				# Sink onto the rear leg. The regular gait controls sole contact.
 				lateral += (.058 * reach - .04 * windup) * (1 if hand == "R" else -1)
@@ -1467,6 +1531,18 @@ func aim(reach: float) -> void:
 				x += split.x
 				height -= split.y
 				lateral += split.z
+			if unbalanced_air and airborne > .105:
+				# A boot sitting on a rival isn't a floor contact. Unload it
+				# while the free leg reaches for the canvas beneath the hip.
+				var release := smoothstep(.105, .23, airborne)
+				var boot := forward_foot if front else rear_foot
+				if boot.get_contact_count() > 0:
+					height -= .105 * release
+					x -= (.15 if front else .04) * release
+				else:
+					height = lerpf(height, B.SEGMENT * 2., release)
+					x = lerpf(x, B.HIP_X, release)
+					lateral *= 1. - release
 			sway[side] = -atan2(lateral, height)
 			height = Vector2(lateral, height).length()
 		var thrust := B.SHIFT
@@ -1480,6 +1556,8 @@ func aim(reach: float) -> void:
 			thrust = .105
 		elif attacking and technique == Punch.RUSH:
 			thrust = .094
+		elif power_stroke():
+			thrust = .103 if hand == "R" else .135
 		var dx := (
 			x
 			- (
@@ -1555,6 +1633,11 @@ func support_polygon() -> PackedVector2Array:
 				if corner.y <= B.SOLE_TOLERANCE:
 					points.append(Vector2(corner.x, corner.z))
 	return Geometry2D.convex_hull(points) if points.size() >= 3 else points
+
+
+func chassis_velocity() -> Vector3:
+	# The filtered centre velocity survives the first solver tick of an impact.
+	return global_basis * Vector3(speed_xz.x, 0., speed_xz.y)
 
 
 func measure() -> void:
@@ -1789,7 +1872,7 @@ func attack_motion(dt: float) -> float:
 		var frame := Punch.sample(technique, t / duration)
 		extension = clampf(frame.x, 0., 1.)
 		var drive := .45 if high_target or low_target else 1.
-		if technique == Punch.LARIAT:
+		if technique == Punch.LARIAT or power_stroke():
 			drive = 1.
 		knee_load = frame.y * smoothstep(0., draw_time, strike_time) * drive
 		hip_drive = (frame.z - extension) * drive
@@ -1823,6 +1906,8 @@ func attack_motion(dt: float) -> float:
 			var full := lerpf(release_reach, 1., clampf(follow.x, 0., 1.))
 			extension = full * (1. - smoothstep(B.PUNCH_HOLD, back, elapsed))
 			var weight := .44 if high_target else (.68 if low_target else 1.)
+			if power_stroke():
+				weight = .66 if high_target else .86
 			shoulder_drive = follow.y * weight
 			hip_drive = follow.z * weight
 		if (
@@ -1916,7 +2001,15 @@ func _physics_process(dt: float) -> void:
 		walk_load = move_toward(walk_load, advancing, dt * 4.)
 		var pressing := attacking and (release_time < 0. or strike_time - release_time < .08)
 		var ram := (
-			(running and bracing_entry and not short_entry) or (pressing and technique == Punch.RAM)
+			(running and bracing_entry and not short_entry)
+			or (
+				attacking
+				and technique == Punch.RAM
+				and (
+					release_time < 0.
+					or strike_time - release_time < (.055 if outcome == Outcome.BLOCKED else .15)
+				)
+			)
 		)
 		var butt := (running and short_entry) or (pressing and technique == Punch.HEADBUTT)
 		entry_guard = move_toward(entry_guard, 1. if running or ram or butt else 0., dt * 6.)

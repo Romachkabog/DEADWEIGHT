@@ -10,6 +10,7 @@ var drive := Vector3.ZERO
 var receiver: RigidBody3D
 var source: RigidBody3D
 var head_attack := false
+var ram := false
 var kick := false
 var resolved := false
 var damage := 0
@@ -25,7 +26,20 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 		return false
 	head_attack = Rig.Punch.uses_head(attacker.technique)
 	kick = attacker.kicking
-	var ram := attacker.technique == Rig.Punch.RAM
+	ram = attacker.technique == Rig.Punch.RAM
+	var forward := attacker.pelvis.global_basis.x
+	var closing := 0.
+	if ram:
+		forward = forward.slide(Vector3.UP).normalized()
+		if not attacker.committed or attacker.yielding or attacker.shoulder_entry < .5:
+			return false
+		var approach := attacker.chassis_velocity().dot(forward)
+		closing = minf(approach, approach - defender.chassis_velocity().dot(forward))
+		if approach < B.RAM_MIN_SPEED or closing < B.RAM_MIN_CLOSING:
+			return false
+	var straight := (
+		attacker.power_stroke() and attacker.technique in [Rig.Punch.STRAIGHT, Rig.Punch.STEP_JAB]
+	)
 	var knee := attacker.technique == Rig.Punch.KNEE
 	var lariat := attacker.technique == Rig.Punch.LARIAT
 	var link := "Arm" if ram else ("Foot" if kick else "Fore")
@@ -45,7 +59,7 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 			continue
 		if ram:
 			if (
-				state.get_contact_local_normal(i).dot(attacker.pelvis.global_basis.x) > -.25
+				state.get_contact_local_normal(i).dot(forward) > -B.RAM_ALIGNMENT
 				or striker.to_local(state.get_contact_local_position(i)).y < .035
 			):
 				continue
@@ -57,9 +71,12 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 			if striker.shape_owner_get_owner(owner_id).name != &"Glove":
 				continue
 		var normal := state.get_contact_local_normal(i)
+		# A straight has to drive into the surface. A sliding wrist or
+		# the descending edge of a missed jab keeps its Jolt contact only.
+		if straight and normal.dot(forward) > -B.STRAIGHT_ALIGNMENT:
+			continue
 		if head_attack:
 			# Reject a blow to the back of the helmet or a passive brush.
-			var forward := attacker.pelvis.global_basis.x
 			if (
 				normal.dot(forward) > -.22
 				or (
@@ -104,35 +121,53 @@ func sample(attacker: Rig, defender: Rig) -> bool:
 	)
 	# Releasing trapped arms switches off their drives, not the neck servo.
 	if attacker.dueling and attacker.kit and (head_attack or not attacker.yielding):
-		var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
-		if (
-			attacker.technique
-			in [
-				Rig.Punch.HOOK,
-				Rig.Punch.CHECK_HOOK,
-				Rig.Punch.OVERHAND,
-				Rig.Punch.UPPERCUT,
-				Rig.Punch.LARIAT
-			]
-		):
-			factor = B.ARC_DRIVE
-		if kick:
-			factor = B.KICK_DRIVE
-		elif ram:
-			factor = B.RAM_DRIVE
-		elif head_attack:
-			factor = B.HEAD_DRIVE
-		elif attacker.technique == Rig.Punch.RETREAT:
-			factor = .86
-		elif attacker.technique in [Rig.Punch.RUSH, Rig.Punch.SUPERMAN]:
-			factor = B.CROSS_DRIVE
-		if not ram and not head_attack and not kick and not blocked and zone != &"Head":
-			factor += B.BODY_DRIVE
-		# Jolt reports the normal pointing into the striking part. Push back along it.
-		var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_zone)
-		drive = -state.get_contact_local_normal(index) * minf(limit, contact_impulse * factor)
+		var direction := -state.get_contact_local_normal(index)
+		if ram:
+			# The legs drive horizontally. Don't launch a rival off a sloped guard.
+			var mass := (
+				attacker.total_mass
+				* defender.total_mass
+				/ (attacker.total_mass + defender.total_mass)
+			)
+			var budget := minf(B.RAM_LIMIT, mass * closing * B.RAM_TRANSFER)
+			var thrust := minf(budget, contact_impulse * B.RAM_DRIVE) * direction.dot(forward)
+			drive = (
+				forward
+				* thrust
+				* attacker.drive_rate(striking_zone)
+				* (B.RAM_GUARD if blocked else 1.)
+			)
+		else:
+			drive = direction * limb_drive(attacker)
 		impulse += drive.length()
 	return true
+
+
+func limb_drive(attacker: Rig) -> float:
+	var factor := B.JAB_DRIVE if attacker.hand == "R" else B.CROSS_DRIVE
+	if (
+		attacker.technique
+		in [
+			Rig.Punch.HOOK,
+			Rig.Punch.CHECK_HOOK,
+			Rig.Punch.OVERHAND,
+			Rig.Punch.UPPERCUT,
+			Rig.Punch.LARIAT
+		]
+	):
+		factor = B.ARC_DRIVE
+	if kick:
+		factor = B.KICK_DRIVE
+	elif head_attack:
+		factor = B.HEAD_DRIVE
+	elif attacker.technique == Rig.Punch.RETREAT:
+		factor = .86
+	elif attacker.technique in [Rig.Punch.RUSH, Rig.Punch.SUPERMAN]:
+		factor = B.CROSS_DRIVE
+	if not head_attack and not kick and not blocked and zone != &"Head":
+		factor += B.BODY_DRIVE
+	var limit := B.MAX_DRIVE_IMPULSE * attacker.drive_rate(striking_zone)
+	return minf(limit, contact_impulse * factor)
 
 
 # Sample both attackers before resolving either side of a simultaneous exchange.
@@ -142,12 +177,21 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 	resolved = true
 	# Jolt already delivered the collision. Only add the paired follow-through.
 	if not drive.is_zero_approx():
-		receiver.apply_impulse(drive, impact - receiver.global_position)
-		source.apply_impulse(-drive, impact - source.global_position)
+		# A braced shoulder transmits load through the chassis. Split the
+		# same pair of impulses at the contact point, conserving recoil.
+		var frame := drive * B.RAM_FRAME_SHARE if ram and not blocked else Vector3.ZERO
+		if not frame.is_zero_approx():
+			defender.torso.apply_impulse(frame, impact - defender.torso.global_position)
+			attacker.torso.apply_impulse(-frame, impact - attacker.torso.global_position)
+		receiver.apply_impulse(drive - frame, impact - receiver.global_position)
+		source.apply_impulse(frame - drive, impact - source.global_position)
 	attacker.connected = true
 	attacker.remember(Rig.Outcome.BLOCKED if blocked else Rig.Outcome.LANDED)
 	attacker.contact_response(blocked)
-	var raw := impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
+	var wear_impulse := impulse
+	if attacker.dueling and attacker.power_stroke():
+		wear_impulse -= maxf(0., impulse - B.ARMOR_YIELD) * (1. - B.ARMOR_WEAR)
+	var raw := wear_impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
 	if blocked:
 		defender.spend(B.MATCH_BLOCK_COST if defender.dueling else B.BLOCK_COST)
 		if defender.dueling:

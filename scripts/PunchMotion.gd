@@ -99,7 +99,7 @@ static func draw(kind: int, lead: bool) -> float:
 		HEADBUTT:
 			return .118
 		RAM:
-			return .072
+			return .024
 		KICK:
 			return B.KICK_DRAW
 		LOW_KICK:
@@ -168,6 +168,15 @@ static func twist(kind: int, lead: bool, reach: float, load: float) -> float:
 	return (.32 if lead else .44) * drive - (.08 if lead else .20) * load
 
 
+# Extra waist rotation from a planted boxing stance. The rear shoulder
+# travels further than a jab. The uppercut keeps its rising path.
+static func transfer(kind: int, lead: bool, reach: float, load: float, hip: float) -> float:
+	var turn := smoothstep(0., .74, reach + .6 * hip)
+	if kind in [HOOK, OVERHAND, UPPERCUT]:
+		return .085 * turn - .06 * load
+	return (.15 if lead else .19) * turn - .095 * load
+
+
 # Upper pitch, elbow bend, bearing and axial rotation of the upper arm.
 # The last angle turns the elbow hinge out of the vertical plane for a hook.
 static func pose(
@@ -233,7 +242,7 @@ static func pose(
 			return guard.lerp(finish, reach)
 		var punch := guard.lerp(scoop, chambered).lerp(finish, reach)
 		punch.x += arc * (.065 if high else -.075)
-		punch.y += .16 * arc
+		punch.y += (.29 if high else .16) * arc
 		return punch
 	if kind == OVERHAND:
 		var chamber := Vector4(.86, 2.18, -.47 * side, .48 * side)
@@ -243,7 +252,7 @@ static func pose(
 		if returning:
 			return guard.lerp(finish, reach)
 		var punch := guard.lerp(chamber, chambered).lerp(finish, reach)
-		punch.x += (.62 - .16 * reach) * arc
+		punch.x += (.86 - .28 * reach) * arc
 		punch.y -= .19 * arc
 		punch.z -= side * .25 * arc
 		return punch

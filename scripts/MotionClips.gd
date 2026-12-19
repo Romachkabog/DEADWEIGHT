@@ -95,14 +95,15 @@ const KICK := [
 	Vector4(.90, .99, 0., 0.),
 	Vector4(1., 1., 0., 0.)
 ]
-# Ram: leading shoulder dips, visor follows, and the rear leg extends.
-# Channels are chest pitch, visor pitch and horizontal weight transfer.
+# Shoulder charge: chest drive, rear knee extension, hip travel.
+# Contact can occur before full extension. Finish over the leading sole.
 const RAM := [
 	Vector4(0., 0., 0., 0.),
-	Vector4(.19, .132, .066, .176),
-	Vector4(.52, .555, .46, .63),
-	Vector4(.82, .86, .814, .89),
-	Vector4(1., 1., 1., 1.)
+	Vector4(.14, .26, .04, .25),
+	Vector4(.34, .94, .61, .82),
+	Vector4(.49, 1., 1., 1.),
+	Vector4(.72, .50, .40, .67),
+	Vector4(1., 0., 0., 0.)
 ]
 # Phase after contact, extension, shoulder follow-through and hip follow-through.
 const DRIVE := [
