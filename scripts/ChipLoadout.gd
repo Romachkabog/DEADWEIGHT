@@ -19,7 +19,10 @@ var custom: Program:
 		return designs[0]
 	set(value):
 		designs[0] = value
-var kit: Kit
+var kit: Kit:
+	set(value):
+		kit = value
+		modules.fit(value)
 var choice: int
 
 
@@ -62,7 +65,7 @@ func copy() -> ChipLoadout:
 	var profile := new(choice, custom)
 	profile.kit = kit.copy() if kit else null
 	profile.reserves = reserves.duplicate()
-	profile.modules = modules.copy()
+	profile.modules = Rack.decode(modules.slots, profile.kit)
 	for i in [1, 2]:
 		profile.designs[i] = designs[i].copy()
 	return profile
@@ -92,7 +95,7 @@ static func decode(entry: Variant) -> ChipLoadout:
 		return null
 	var profile := new(int(entry.choice), design)
 	profile.kit = Kit.decode(entry.get("kit"))
-	profile.modules = Rack.decode(entry.get("modules"))
+	profile.modules = Rack.decode(entry.get("modules"), profile.kit)
 	for i in 2:
 		var extra := Program.decode(entry.get(["second", "third"][i]))
 		if extra:

@@ -93,7 +93,8 @@ func build_board(i: int) -> void:
 	chip.item_selected.connect(pick_chip.bind(i))
 	var modules := module_button(Rect2(x + 331, 156, 140, 41), open_modules.bind(i))
 	modules.focus_mode = Control.FOCUS_NONE
-	var detail := label("", Rect2(x + 18, 200, 452, 38), 14, MUTED)
+	var detail := label("", Rect2(x + 18, 197, 452, 25), 14, MUTED)
+	var forecast := label("", Rect2(x + 18, 220, 452, 23), 13, MUTED)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var budget := label("", Rect2(x + 18, 244, 266, 36), 15, MINT)
 	var undo := button("↶", Rect2(x + 280, 246, 40, 33), cool.bind(i, -1))
@@ -133,6 +134,7 @@ func build_board(i: int) -> void:
 			"points": points,
 			"chip": chip,
 			"detail": detail,
+			"forecast": forecast,
 			"budget": budget,
 			"undo": undo,
 			"cpu": cpu,
@@ -229,6 +231,18 @@ func refresh(i: int) -> void:
 	board.budget.text = (
 		"Ремонт  %d/%d     Нагрев  %d%%" % [plan.remaining, B.REPAIR_POINTS, ceili(plan.cpu_heat)]
 	)
+	var wear: float = 1. - float(plan.health.Head) / plan.capacity.Head
+	var next_heat := plan.modules.heat_gain(wear)
+	var danger := plan.cpu_heat + next_heat >= 100.
+	board.forecast.text = (
+		"При нокдауне   +%.1f%%   ·   %s"
+		% [
+			next_heat,
+			"риск нокаута ЦПУ" if danger else "нагрев до %.1f%%" % (plan.cpu_heat + next_heat)
+		]
+	)
+	board.forecast.add_theme_color_override("font_color", RED if danger else MUTED)
+	board.budget.add_theme_color_override("font_color", RED if danger else MINT)
 	board.undo.disabled = plan.cooling <= 0
 	board.cpu.disabled = plan.cpu_heat <= 0. or plan.remaining <= 0
 	board.five_cpu.disabled = board.cpu.disabled

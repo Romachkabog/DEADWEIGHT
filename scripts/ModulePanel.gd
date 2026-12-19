@@ -19,6 +19,7 @@ var tip: Label
 var count: Label
 var clock: Label
 var locked_memory := false
+var remove_module: Button
 
 
 func _draw() -> void:
@@ -54,7 +55,9 @@ func _ready() -> void:
 			var number := label("", Rect2(x, y + 49, 64, 21), 11, MUTED)
 			number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			sockets.append({"button": btn, "badge": badge, "number": number, "stat": stat})
-	selected_label = label("", Rect2(412, 98, 632, 36), 17, GOLD)
+	selected_label = label("", Rect2(412, 98, 526, 36), 16, GOLD)
+	remove_module = button("Снять", Rect2(948, 98, 98, 34), clear_socket)
+	remove_module.add_theme_font_size_override("font_size", 14)
 	for i in 6:
 		var x := 412 + i % 2 * 323
 		var y := 141 + i / 2 * 142
@@ -96,8 +99,12 @@ func select(index: int) -> void:
 	refresh()
 
 
+func clear_socket() -> void:
+	choose(choices().find(Rack.EMPTY))
+
+
 func choices() -> Array:
-	return Rack.options(pick) + [Rack.EMPTY]
+	return draft.options(pick) + [Rack.EMPTY]
 
 
 func reason(id: int) -> String:
@@ -147,7 +154,14 @@ func refresh() -> void:
 		var id: int = draft.slots[i]
 		var lost: bool = health.get(Rack.zone_at(i), 1) <= 0
 		cell.button.disabled = lost
-		cell.button.tooltip_text = Rack.NAMES[id] + ("   ·   " + Rack.INFO[id] if id else "")
+		var mount_slot: int = Rack.PARTS[i]
+		cell.button.tooltip_text = (
+			Rack.Kit.LABELS[mount_slot]
+			+ "   ·   "
+			+ draft.parts.label(mount_slot)
+			+ "\n"
+			+ (Rack.NAMES[id] + "   ·   " + Rack.INFO[id] if id else "Свободное гнездо")
+		)
 		var edge := (
 			GOLD
 			if pick == i
@@ -158,57 +172,46 @@ func refresh() -> void:
 		)
 		cell.badge.display(id)
 		cell.badge.modulate.a = .25 if lost else 1.
-		cell.number.text = "%d МГц" % Rack.MHZ[id] if id else "—"
+		cell.number.text = Rack.MOUNTS[i] if i else Rack.Kit.SERIES[draft.parts.series(0)]
 		var first: int = Rack.START[Rack.ZONES.find(Rack.zone_at(i))]
 		var cost: int = Rack.MHZ[draft.slots[first]]
 		if first > 0:
 			cost += Rack.MHZ[draft.slots[first + 1]]
 		cell.stat.text = "Отрыв" if lost else "%d МГц" % cost
-	var part := Rack.ZONES.find(Rack.zone_at(pick))
+	var slot: int = Rack.PARTS[pick]
+	var series: String = Rack.Kit.SERIES[draft.parts.series(slot)]
+	var grade: String = Rack.Kit.CLASSES[draft.parts.weight_class(slot)]
 	selected_label.text = (
-		"%s   /   Гнездо %d    ·    %s"
-		% [Rack.LABELS[part], pick - Rack.START[part] + 1, Rack.NAMES[draft.slots[pick]]]
+		"%s   /   %s   ·   %s   ·   %s"
+		% [Rack.Kit.LABELS[slot], draft.parts.label(slot), grade, series]
 	)
-	var allowed := choices()
+	var allowed := draft.options(pick)
+	remove_module.disabled = not draft.slots[pick] or reason(Rack.EMPTY) != ""
+	remove_module.tooltip_text = (
+		reason(Rack.EMPTY) if remove_module.disabled else "Освободить выбранное гнездо"
+	)
 	for i in catalogue.size():
 		var card: Dictionary = catalogue[i]
-		for node in card.values():
-			node.visible = i < allowed.size()
-		if i >= allowed.size():
-			continue
 		var id: int = allowed[i]
 		var active_module: bool = draft.slots[pick] == id
 		var problem := reason(id)
-		var color := Color(Badge.COLORS[id]) if id else MUTED
+		var color := Color(Badge.COLORS[id])
+		var kind := "Общий"
+		if id == draft.special(pick):
+			kind = grade + " вес"
+		elif id == draft.signature():
+			kind = "Серия «" + series + "»"
+		elif id not in [Rack.PATCH, Rack.PLATE, Rack.FUSE]:
+			kind = "Голова" if pick == 0 else ("Рука" if pick <= 4 else "Нога")
 		card.badge.display(id)
-		card.heading.text = (
-			Rack.NAMES[id] if id else ("Свободное гнездо" if active_module else "Снять модуль")
-		)
+		card.heading.text = Rack.NAMES[id]
 		card.cost.text = (
 			"%d МГц   ·   %s"
-			% [
-				Rack.MHZ[id],
-				(
-					"Установлен"
-					if active_module
-					else (
-						"Недоступно"
-						if problem
-						else (
-							"Общий"
-							if id in [Rack.PATCH, Rack.PLATE, Rack.FUSE]
-							else Rack.LABELS[part]
-						)
-					)
-				)
-			]
+			% [Rack.MHZ[id], "Установлен" if active_module else ("Недоступно" if problem else kind)]
 		)
 		card.cost.add_theme_color_override("font_color", RED if problem else color)
 		card.info.text = Rack.INFO[id]
-		if active_module and not id:
-			card.cost.text = "0 МГц"
-			card.info.text = "Выберите модуль для этой детали."
-		card.button.tooltip_text = problem
+		card.button.tooltip_text = problem if problem else kind + "   ·   " + Rack.INFO[id]
 		card.button.add_theme_stylebox_override(
 			"normal",
 			box(
@@ -228,7 +231,7 @@ func refresh() -> void:
 	elif limited:
 		tip.text += "До двух гнёзд за перерыв. Возврат исходного модуля отменяет замену."
 	else:
-		tip.text += "Без повторов на одной детали. Примените изменения и сохраните сборку."
+		tip.text += "Первый модуль подобран по весу детали. Повторы на одной конечности запрещены."
 
 
 func confirm() -> void:

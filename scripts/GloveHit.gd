@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Rig = preload("res://scripts/ActiveRig.gd")
+const Rack = Rig.Rack
 const B = preload("res://scripts/BalanceConfig.gd")
 
 var zone := &""
@@ -201,8 +202,17 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 	if attacker.dueling and attacker.power_stroke():
 		wear_impulse -= maxf(0., impulse - B.ARMOR_YIELD) * (1. - B.ARMOR_WEAR)
 	var raw := wear_impulse * (B.MATCH_DAMAGE_FACTOR if attacker.dueling else B.DAMAGE_FACTOR)
+	var hand := not (ram or kick or head_attack) and attacker.working(striking_zone)
+	var received := raw
 	if blocked:
-		defender.spend(B.MATCH_BLOCK_COST if defender.dueling else B.BLOCK_COST)
+		var cost := B.MATCH_BLOCK_COST if defender.dueling else B.BLOCK_COST
+		if defender.modules.slots[0] == Rack.READ:
+			cost = maxf(0., cost - 4.)
+		if hand and attacker.modules.has(striking_zone, Rack.BREAKER):
+			cost += 7.
+		if defender.modules.has(zone, Rack.PARRY):
+			received *= .50
+		defender.spend(cost)
 		if defender.dueling:
 			defender.regen_delay = B.DEFENSE_REGEN_DELAY
 	elif not defender.dueling or zone in [&"Head", &"Torso"] or impulse >= 24.:
@@ -213,7 +223,19 @@ func resolve(attacker: Rig, defender: Rig) -> void:
 			defender.shock = response * minf(impulse * B.MATCH_SHOCK_PER_IMPULSE, B.MAX_MATCH_SHOCK)
 		else:
 			defender.shock = minf(impulse * B.SHOCK_PER_IMPULSE, B.MAX_SHOCK)
-	damage = defender.apply_damage(zone, raw * (B.BLOCK_DAMAGE if blocked else 1.0))
+	# Specialty effects follow the actual contact. They do not create a
+	# hit, amplify recoil damage, or award the attacker points on a block.
+	if not blocked:
+		if kick:
+			received *= 1. + .10 * attacker.powered_legs(Rack.PISTON)
+		elif hand:
+			if attacker.modules.has(striking_zone, Rack.FLOW):
+				attacker.stamina = minf(100., attacker.stamina + 5.)
+			elif attacker.modules.has(striking_zone, Rack.PULSE):
+				defender.spend(5.)
+			elif zone == &"Torso" and attacker.modules.has(striking_zone, Rack.DRILL):
+				received *= 1.15
+	damage = defender.apply_damage(zone, received * (B.BLOCK_DAMAGE if blocked else 1.0))
 	var wear := B.BLOCK_RECOIL if blocked else B.ARMOR_RECOIL
 	if attacker.modules.has(striking_zone, Rig.Rack.DAMPER) and attacker.working(striking_zone):
 		wear *= .60

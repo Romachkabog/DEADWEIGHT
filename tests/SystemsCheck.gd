@@ -187,7 +187,7 @@ func corner_and_ko() -> void:
 	stage.advance_round()
 	check(a.working(&"ArmR") and not a.working(&"LegL") and a.cpu_heat == 72., "Corner carryover")
 	check(a.hp.ArmR == 21 + B.REPAIR_POINTS - B.RESTART_COST, "Restart changed HP")
-	a.cpu_heat = 100. - B.CPU_PER_DOWN
+	a.cpu_heat = 100. - a.kit.heat_gain(0.)
 	j.phase = stage.Phase.FIGHT
 	a.knock_down()
 	for i in 1250:
@@ -203,7 +203,7 @@ func corner_and_ko() -> void:
 	check(
 		a.faults.is_empty() and not a.disabled and a.cpu_heat == 0., "Failure leaked into rematch"
 	)
-	for i in 6:
+	for i in 7:
 		a.register_down()
 	check(not a.disabled, "Early TKO for intact CPU")
 	a.register_down()
@@ -212,6 +212,8 @@ func corner_and_ko() -> void:
 	b.hp.Head = 1
 	for i in 4:
 		b.register_down()
+	check(not b.overloaded, "Worn workshop CPU overheated too early")
+	b.register_down()
 	check(b.overloaded, "Head damage did not accelerate overload")
 
 

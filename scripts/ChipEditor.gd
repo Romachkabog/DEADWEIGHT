@@ -646,14 +646,19 @@ func refresh() -> void:
 			hint.text = "Размашистый удар предплечьем на высоте шеи с 0,82–1,09 м. Противник может уйти под руку."
 		Program.Action.SUPERMAN, Program.Action.KNEE, Program.Action.FLYING_KICK:
 			var gap: Vector2 = Program.REACH[slot.action]
+			var jump_cost := B.LEAP_COST * (1. - .12 * rack.slots.count(Loadout.Rack.COIL))
 			hint.text = (
-				"Прыжок с %.2f–%.2f м. Отталкивание от настила, расход 36 стамины. В воздухе нельзя сменить курс."
-				% [gap.x, gap.y]
+				"Прыжок с %.2f–%.2f м. Расход %.1f стамины. В воздухе нельзя сменить курс."
+				% [gap.x, gap.y, jump_cost]
 			)
 		Program.Action.LOW_KICK:
 			hint.text = "Боковой удар по опоре с 0,95–1,22 м. На замахе правая нога открыта."
 		Program.Action.KICK:
-			hint.text = "Нужны обе ноги и дистанция 0,94–1,16 м. Запас стамины от 47, расход 32. Сильный удар в корпус сбивает с ног."
+			var cost := B.KICK_COST * (1. - .12 * rack.slots.count(Loadout.Rack.PIVOT))
+			hint.text = (
+				"Нужны обе ноги и дистанция 0,94–1,16 м. Запас стамины от %.1f, расход %.1f. Сильный удар сбивает с ног."
+				% [cost + B.OVERHEAT, cost]
+			)
 		Program.Action.RUSH, Program.Action.RAM:
 			hint.text = "Для разбега нужно 1,42–2,62 м и ещё 8 стамины. Добавьте второй удар на ближней дистанции."
 		Program.Action.HEADBUTT:

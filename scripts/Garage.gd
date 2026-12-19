@@ -18,6 +18,8 @@ var tabs: Array[Button] = []
 var slots: Array[Dictionary] = []
 var options: Array[Dictionary] = []
 var metrics: Array[Label] = []
+var rates: Array[Label] = []
+const SERIES_TINT := [Color("#f1b862"), Color("#74d0ff")]
 var preview := Preview.new()
 var callsign := LineEdit.new()
 var library := OptionButton.new()
@@ -39,7 +41,7 @@ func _draw() -> void:
 		draw_line(Vector2(38, y), Vector2(1062, y), EDGE, 1)
 	for i in 3:
 		draw_line(Vector2(43 + i * 10, 66), Vector2(55 + i * 10, 36), GOLD, 6)
-	draw_style_box(box(INK, EDGE, 8), Rect2(306, 99, 445, 424))
+	draw_style_box(box(INK, EDGE, 8), Rect2(306, 99, 445, 355))
 	draw_style_box(box(BASE, EDGE, 8), Rect2(765, 369, 296, 178))
 
 
@@ -62,9 +64,30 @@ func _ready() -> void:
 		var y := 128 + i * 42
 		var cell := button("", Rect2(39, y, 254, 38), pick_slot.bind(i))
 		var title := label(Kit.LABELS[i], Rect2(49, y, 114, 38), 14)
-		var value := label("", Rect2(170, y, 120, 38), 14, MUTED)
-		slots.append({"button": cell, "title": title, "value": value})
-	place(preview, Rect2(308, 101, 441, 420))
+		var value := label("", Rect2(170, y, 100, 38), 14, MUTED)
+		var tag := label("", Rect2(268, y, 21, 38), 13)
+		slots.append({"button": cell, "title": title, "value": value, "tag": tag})
+	place(preview, Rect2(308, 101, 441, 351))
+	for i in 3:
+		var x := 306 + i * 150
+		var card := Panel.new()
+		card.add_theme_stylebox_override("panel", box(BASE, EDGE, 7))
+		place(card, Rect2(x, 460, 145, 62))
+		var caption := label(
+			["НАГРЕВ ЗА НОКДАУН", "ОТКАЗ РУК  Л / П", "ОТКАЗ НОГ  Л / П"][i],
+			Rect2(x + 2, 464, 141, 22),
+			11,
+			MUTED
+		)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var number := label("", Rect2(x + 1, 486, 143, 30), 13 if i else 15, MINT)
+		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.tooltip_text = (
+			"Нагрев ЦПУ за нокдаун при целой голове. Зависит от головы, корпуса и модулей."
+			if i == 0
+			else "Риск отказа за действие при полной прочности, слева и справа. С износом риск растёт."
+		)
+		rates.append(number)
 	var help := label(
 		"Вращение мышью    ·    Колесо — масштаб    ·    2× — сброс",
 		Rect2(304, 525, 449, 25),
@@ -74,7 +97,7 @@ func _ready() -> void:
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	part_title = label("", Rect2(768, 94, 300, 31), 19, MINT)
 	for i in 2:
-		var col := label(["ЦЕХ", "ЛИГА"][i], Rect2(765 + i * 151, 127, 144, 22), 13, MUTED)
+		var col := label(["ЦЕХ", "ЛИГА"][i], Rect2(765 + i * 151, 127, 144, 22), 13, SERIES_TINT[i])
 		col.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	for i in 6:
 		var x := 765 + 151 * (i % 2)
@@ -106,7 +129,7 @@ func _ready() -> void:
 
 
 func open_modules() -> void:
-	var socket: int = [0, 0, 1, 3, 1, 3, 5, 7, 5, 7][part]
+	var socket := maxi(0, Loadout.Rack.PARTS.find(part))
 	module_panel.open(pair[selected], kit.title if kit.title else DEFAULTS[selected], null, socket)
 
 
@@ -162,7 +185,13 @@ func pick_slot(index: int) -> void:
 
 func pick_model(index: int) -> void:
 	kit.models[part] = index
+	var removed: Array = pair[selected].modules.fit(kit)
 	refresh()
+	if removed:
+		status.text = (
+			"Модуль «%s» снят. У новой детали другой вес или серия. Откройте «Модули» для замены."
+			% Loadout.Rack.NAMES[removed[0]]
+		)
 	preview.build(kit, selected == 1, part)
 
 
@@ -175,39 +204,97 @@ func mark(cell: Dictionary, active: bool) -> void:
 	cell.title.add_theme_color_override("font_color", color if active else TEXT)
 
 
+func preview_stats(index: int) -> String:
+	var candidate := kit.copy()
+	candidate.models[part] = index
+	var rack: Loadout.Rack = pair[selected].modules.copy()
+	var removed := rack.fit(candidate)
+	var result := (
+		"%s   /   %s"
+		% [Kit.CLASSES[candidate.weight_class(part)], Kit.SERIES[candidate.series(part)]]
+	)
+	if part <= Kit.CORE:
+		result += (
+			"\n%d МГц   ·   +%.1f%% нагрева за нокдаун" % [candidate.clock(), rack.heat_gain(0.)]
+		)
+	else:
+		var zone := Kit.zone_for(part)
+		result += (
+			"\nОтказ за действие   %.4f%% при 100%% HP,   %.2f%% при 50%% HP"
+			% [100. * rack.failure_risk(zone, 0.), 100. * rack.failure_risk(zone, .5)]
+		)
+	var socket := Loadout.Rack.PARTS.find(part)
+	if socket >= 0:
+		var special := rack.special(socket)
+		result += (
+			"\n\nПо весу   ·   %s   ·   %d МГц\n%s"
+			% [Loadout.Rack.NAMES[special], Loadout.Rack.MHZ[special], Loadout.Rack.INFO[special]]
+		)
+	if part == Kit.HEAD:
+		var signature := rack.signature()
+		result += (
+			"\n\nПо серии   ·   %s   ·   %d МГц\n%s"
+			% [
+				Loadout.Rack.NAMES[signature],
+				Loadout.Rack.MHZ[signature],
+				Loadout.Rack.INFO[signature]
+			]
+		)
+	if removed:
+		result += "\nБудет снят модуль «%s»" % Loadout.Rack.NAMES[removed[0]]
+	return result
+
+
 func refresh() -> void:
 	cancel_confirmation()
 	for i in slots.size():
 		mark(slots[i], part == i)
 		slots[i].value.text = kit.label(i)
-		slots[i].button.tooltip_text = Kit.CLASSES[floori(kit.models[i] / 2.0)]
+		slots[i].tag.text = "Л" if kit.series(i) else "Ц"
+		slots[i].tag.add_theme_color_override("font_color", SERIES_TINT[kit.series(i)])
+		slots[i].button.tooltip_text = (
+			"%s   /   %s" % [Kit.CLASSES[kit.weight_class(i)], Kit.SERIES[kit.series(i)]]
+		)
 	part_title.text = Kit.LABELS[part].to_upper()
 	for i in options.size():
 		var cell := options[i]
 		var type: int = Kit.TYPE[part]
 		cell.title.text = Kit.MODELS[type][i]
 		cell.info.text = "%s кг   ·   %d HP" % [str(Kit.KG[type][i]), Kit.HP[type][i]]
-		cell.button.tooltip_text = (
-			Kit.CLASSES[floori(i / 2.0)] + ("  /  Цех" if i % 2 == 0 else "  /  Лига")
-		)
+		if part == Kit.HEAD:
+			cell.info.text = "%d МГц  ·  %d HP" % [Kit.CLOCK[i], Kit.HP[type][i]]
+		cell.button.tooltip_text = preview_stats(i)
 		mark(cell, kit.models[part] == i)
 	var right := part % 2
 	var detail: String = [
-		"%d МГц" % kit.clock(),
+		"%s кг" % str(kit.kg(Kit.HEAD)),
 		"Рама и таз",
 		"Привод %d%%" % roundi(100 * kit.speed(part)),
 		"Разгон %.2f с" % kit.duration(right),
 		"Привод %d%%" % roundi(100 * kit.speed(part)),
 		"Опора %d%%" % roundi(100 * pow(kit.boot(right), 2))
 	][Kit.TYPE[part]]
-	hint.text = "%s  ·  %s" % [Kit.CLASSES[floori(kit.models[part] / 2.0)], detail]
+	hint.text = (
+		"%s  ·  %s  ·  %s"
+		% [Kit.SERIES[kit.series(part)], Kit.CLASSES[kit.weight_class(part)], detail]
+	)
+	var rack: Loadout.Rack = pair[selected].modules
+	rates[0].text = "+%.1f%%" % rack.heat_gain(0.)
+	for n in 2:
+		rates[n + 1].text = (
+			"%.4f / %.4f%%"
+			% [
+				100. * rack.failure_risk(Kit.DRIVES[n * 2], 0.),
+				100. * rack.failure_risk(Kit.DRIVES[n * 2 + 1], 0.)
+			]
+		)
 	metrics[0].text = "%.1f кг" % kit.total()
 	metrics[1].text = "%d HP" % int(kit.total(true))
 	var cost: int = pair[selected].make_chip().load_mhz(pair[selected].modules)
 	metrics[2].text = "%d / %d МГц" % [cost, kit.clock()]
 	metrics[2].add_theme_color_override("font_color", RED if cost > kit.clock() else MINT)
 	metrics[3].text = "%d%%" % roundi(kit.pace() * 100)
-	metrics[4].text = "%.1f / %.1f%%" % [kit.strike_cost(0), kit.strike_cost(1)]
+	metrics[4].text = "%.1f / %.1f%%" % [rack.hand_cost(0), rack.hand_cost(1)]
 	chip.text = "Чип    ·    %s    →" % Loadout.chip_name(pair[selected].choice)
 	chip.tooltip_text = "Применить обе сборки и открыть плату тактики"
 

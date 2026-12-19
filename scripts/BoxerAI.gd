@@ -429,6 +429,8 @@ func decide(bot: Rig, other: Rig, dt: float) -> void:
 	if reaction > 0:
 		return
 	reaction = rng.randf_range(B.REACTION_MIN, B.REACTION_MAX) + throttle
+	if bot.turbo_active():
+		reaction -= Rig.Rack.TURBO_ADVANCE
 	var ready := (
 		not resting
 		and wait_time <= 0

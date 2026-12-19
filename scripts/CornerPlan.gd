@@ -73,7 +73,7 @@ func choices() -> Array:
 func replace_modules(rack: Loadout.Rack) -> bool:
 	if rack.capacity() > packed.size() or rack.changes(initial_modules) > B.MODULE_SWAPS:
 		return false
-	var valid := Loadout.Rack.decode(rack.slots)
+	var valid := Loadout.Rack.decode(rack.slots, initial_modules.parts)
 	if valid.slots != rack.slots:
 		return false
 	for i in rack.slots.size():

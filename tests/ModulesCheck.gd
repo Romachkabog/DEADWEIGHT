@@ -193,7 +193,11 @@ func effects() -> void:
 	check(b.apply_damage(&"ArmL", 20.) == 17 and b.apply_damage(&"ArmR", 20.) == 20, "Local armour")
 	b.register_down()
 	check(
-		b.cpu_heat == 12. and b.modules.chip_cost(100) == 80 and b.modules.cost() == 7,
+		(
+			is_equal_approx(b.cpu_heat, 9.6)
+			and b.modules.chip_cost(100) == 80
+			and b.modules.cost() == 7
+		),
 		"Free eco mode"
 	)
 	b.cpu_heat = 99.

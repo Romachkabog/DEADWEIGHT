@@ -105,6 +105,9 @@ func prepare() -> void:
 	scorecard.hide()
 	stats_button.hide()
 	profiles = [loadouts[0].copy(), loadouts[1].copy()]
+	for i in 2:
+		if not profiles[i].kit:
+			profiles[i].kit = Loadout.Kit.new(builds[i])
 	installed = [profiles[0].choice, profiles[1].choice]
 	reset_ring()
 	refresh_programs()
@@ -587,6 +590,18 @@ func update_panel(i: int) -> void:
 	board.setup.text = "%.1f кг   ·   ЦПУ %d МГц" % [bot.kit.total(), bot.kit.clock()]
 	if bot.cpu_heat > 0.:
 		board.setup.text = "Нагрев ЦПУ   %d%%" % floori(bot.cpu_heat)
+	if judge.phase not in [Phase.READY, Phase.FINISHED]:
+		var state := ""
+		if bot.modules.slots[0] == Loadout.Rack.RESERVE:
+			state = (
+				"Дублёр готов"
+				if bot.reserve_ready()
+				else ("Дублёр сработал" if bot.reserve_used else "Дублёр выкл.")
+			)
+		elif bot.modules.slots[0] == Loadout.Rack.TURBO:
+			state = "Разгон −30 мс" if bot.turbo_active() else "Разгон выкл."
+		if state:
+			board.setup.text = "%s  ·  ЦПУ %d%%" % [state, floori(bot.cpu_heat)]
 	board.setup.add_theme_color_override(
 		"font_color", RED if bot.cpu_heat >= 70. else Color("#b4c5d5")
 	)

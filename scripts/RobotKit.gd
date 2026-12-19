@@ -2,6 +2,9 @@ class_name RobotKit
 extends RefCounted
 
 # Adjacent even/odd model IDs are industrial and league variants of the same weight.
+const B = preload("res://scripts/BalanceConfig.gd")
+const SERIES := ["Цех", "Лига"]
+const DRIVES := [&"ArmL", &"ArmR", &"LegL", &"LegR"]
 enum { HEAD, CORE, ARM_L, ARM_R, FIST_L, FIST_R, LEG_L, LEG_R, FOOT_L, FOOT_R }
 const LABELS := [
 	"Голова",
@@ -42,7 +45,7 @@ const HP := [
 	[19, 17, 30, 28, 44, 41],
 	[9, 8, 14, 13, 23, 21]
 ]
-const CLOCK := [122, 130, 100, 110, 88, 96]
+const CLOCK := [116, 144, B.CPU_CLOCK_MHZ, 128, 88, 116]
 const RATE := [1.12, 1.18, 1.0, 1.06, 0.87, 0.92]
 const BOOT := [0.90, 0.87, 1.0, 0.98, 1.17, 1.13]
 var models: Array
@@ -99,6 +102,51 @@ func label(slot: int) -> String:
 
 func clock() -> int:
 	return CLOCK[models[HEAD]]
+
+
+func series(slot: int) -> int:
+	return models[slot] % 2
+
+
+func weight_class(slot: int) -> int:
+	return int(models[slot]) / 2
+
+
+static func drive_slot(zone: StringName) -> int:
+	match zone:
+		&"ArmL":
+			return ARM_L
+		&"ArmR":
+			return ARM_R
+		&"LegL":
+			return LEG_L
+		&"LegR":
+			return LEG_R
+	return -1
+
+
+static func zone_for(slot: int) -> StringName:
+	if slot < ARM_L:
+		return &"Head" if slot == HEAD else &"Torso"
+	return DRIVES[(2 if slot >= LEG_L else 0) + slot % 2]
+
+
+func heat_gain(worn: float, eco := false) -> float:
+	var percent: int = B.HEAT_PERCENT[2 * series(HEAD) + series(CORE)]
+	return (B.CPU_PER_DOWN + B.CPU_HEAD_WEAR * worn) * percent * .01 * (.75 if eco else 1.)
+
+
+func failure_risk(zone: StringName, worn: float, fuse := false) -> float:
+	var drive := drive_slot(zone)
+	if drive < 0:
+		return 0.
+	var percent: int = B.FAILURE_PERCENT[2 * series(drive) + series(drive + 2)]
+	var risk := (
+		B.ARM_FAILURE + B.ARM_WEAR_RISK * worn * worn
+		if drive < LEG_L
+		else B.LEG_FAILURE + B.LEG_WEAR_RISK * worn * worn
+	)
+	return risk * percent * .01 * (.5 if fuse else 1.)
 
 
 func total(health := false) -> float:

@@ -41,7 +41,7 @@ static func space(rig, direction: Vector2) -> bool:
 
 
 func available(rig, jump := false) -> bool:
-	var cost: float = B.LEAP_COST if jump else rig.burst_cost()
+	var cost: float = rig.leap_cost() if jump else rig.burst_cost()
 	return (
 		not active
 		and cooldown <= 0.
@@ -81,7 +81,7 @@ func start(rig, move: int, side := 1.) -> bool:
 	released = false
 	knee = false
 	duration = .60 if move == LEAP else .39
-	cooldown = B.PUSH_RECOVERY / rig.step_rate
+	cooldown = rig.burst_recovery()
 	rig.stride = 0.
 	rig.sidestep = 0.
 	rig.guarding = false

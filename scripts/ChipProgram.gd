@@ -627,13 +627,13 @@ func choose(bot: Rig, foe: Rig, distance: float, can_strike: bool, timers: Array
 					)
 				):
 					continue
-				if slot.action == Action.LOW_KICK and bot.stamina < B.KICK_COST + B.OVERHEAT:
+				if slot.action == Action.LOW_KICK and bot.stamina < bot.kick_cost() + B.OVERHEAT:
 					continue
 			elif slot.action == Action.KICK:
 				if (
 					distance < B.KICK_MIN
 					or distance > B.KICK_RANGE
-					or bot.stamina < B.KICK_COST + B.OVERHEAT
+					or bot.stamina < bot.kick_cost() + B.OVERHEAT
 					or not bot.can_kick()
 				):
 					continue

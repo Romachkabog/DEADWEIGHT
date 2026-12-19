@@ -96,6 +96,7 @@ var faults := {}
 const Rack = preload("res://scripts/ModuleRack.gd")
 var modules := Rack.new()
 var repair_time := {}
+var reserve_used := false
 var cpu_heat := 0.
 var overloaded: bool:
 	get:
@@ -629,7 +630,8 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 			hp[zone] = clampi(carried_hp[zone], 0, capacity[zone])
 	disabled = false
 	faults = {}
-	modules = Rack.new()
+	modules = Rack.new(kit)
+	reserve_used = false
 	repair_time.clear()
 	cpu_heat = 0.
 	live = false
@@ -757,7 +759,10 @@ func wear(zone: StringName) -> float:
 func passive_tick(dt: float) -> void:
 	if disabled or overloaded or not upright():
 		return
-	cpu_heat = maxf(0., cpu_heat - B.CPU_COOL_RATE * dt)
+	var cooling := B.CPU_COOL_RATE
+	if modules.slots[0] == Rack.COOLER and stamina >= 70.:
+		cooling += .3
+	cpu_heat = maxf(0., cpu_heat - cooling * dt)
 	if Rack.PATCH not in modules.slots:
 		return
 	for zone in Rack.ZONES:
@@ -783,8 +788,34 @@ func burst_cost() -> float:
 	return B.PUSH_COST / step_rate * (1. - .15 * powered_legs(Rack.SPRING))
 
 
+func burst_recovery() -> float:
+	return B.PUSH_RECOVERY / step_rate * (1. - .15 * powered_legs(Rack.QUICK))
+
+
+func leap_cost() -> float:
+	return B.LEAP_COST * (1. - .12 * powered_legs(Rack.COIL))
+
+
+func kick_cost() -> float:
+	return B.KICK_COST * (1. - .12 * powered_legs(Rack.PIVOT))
+
+
+func dodge_cost() -> float:
+	return B.DODGE_COST * (1. - .20 * powered_legs(Rack.GLIDE))
+
+
+func turbo_active() -> bool:
+	return modules.slots[0] == Rack.TURBO and cpu_heat < Rack.TURBO_LIMIT
+
+
+func reserve_ready() -> bool:
+	return modules.slots[0] == Rack.RESERVE and not reserve_used and cpu_heat < 90.
+
+
 func failure_risk(zone: StringName) -> float:
 	var worn := wear(zone)
+	if kit:
+		return modules.failure_risk(zone, worn)
 	var factor := .5 if modules.has(zone, Rack.FUSE) else 1.
 	if zone in [&"ArmL", &"ArmR"]:
 		return (B.ARM_FAILURE + B.ARM_WEAR_RISK * worn * worn) * factor
@@ -795,8 +826,13 @@ func shock_resistance(zone: StringName) -> float:
 	var legs := maxf(wear(&"LegL"), wear(&"LegR"))
 	if not mobile():
 		legs = 1.
+	var support := 1. + .08 * powered_legs(Rack.STANCE)
+	if zone == &"Head" and modules.slots[0] == Rack.LINER:
+		support += .18
+	elif zone == &"Torso":
+		support += .10 * powered_legs(Rack.ANCHOR)
 	return (
-		(1. + .08 * powered_legs(Rack.STANCE))
+		support
 		* sqrt(total_mass / 114.)
 		* (1. - B.WORN_SHOCK * wear(zone) - B.SUPPORT_SHOCK * legs)
 	)
@@ -813,6 +849,10 @@ func use_drive(zone: StringName, windup_time := 0.) -> bool:
 	var risk := failure_risk(zone)
 	if sample >= risk:
 		return true
+	if reserve_ready():
+		reserve_used = true
+		cpu_heat += Rack.RESERVE_HEAT
+		return true
 	if windup_time > 0.:
 		failure_time = windup_time * lerpf(.18, .94, sample / risk)
 		return true
@@ -827,7 +867,7 @@ func can_evade() -> bool:
 	return (
 		mobile()
 		and feet.cooldown <= 0
-		and stamina >= B.DODGE_COST
+		and stamina >= dodge_cost()
 		and upright()
 		and not attacking
 		and stagger <= 0
@@ -842,7 +882,7 @@ func evade(side: float) -> void:
 	if is_zero_approx(side) or not can_evade():
 		return
 	feet.evade(side)
-	spend(B.DODGE_COST)
+	spend(dodge_cost())
 	regen_delay = B.DEFENSE_REGEN_DELAY
 
 
@@ -971,8 +1011,9 @@ func end_kick() -> void:
 
 func register_down() -> void:
 	# The referee records each fall once, including a late second fall.
-	var heat := B.CPU_PER_DOWN + wear(&"Head") * B.CPU_HEAD_WEAR
-	cpu_heat = minf(100., cpu_heat + heat * (.75 if modules.has(&"Head", Rack.ECO) else 1.))
+	var worn := wear(&"Head")
+	var heat := modules.heat_gain(worn) if kit else B.CPU_PER_DOWN + worn * B.CPU_HEAD_WEAR
+	cpu_heat = minf(100., cpu_heat + heat)
 	if overloaded:
 		disabled = true
 
@@ -1749,7 +1790,7 @@ func measure() -> void:
 
 func attack_cost(side: String) -> float:
 	if kit:
-		return kit.strike_cost(int(side == "R"))
+		return modules.hand_cost(int(side == "R"))
 	return B.HEAVY_COST if heavy else B.STRIKE_COST
 
 
@@ -1806,12 +1847,14 @@ func begin_attack(
 	high_target = high
 	low_target = low
 	attacking = true
+	if live and turbo_active():
+		cpu_heat += Rack.TURBO_HEAT
 	spend(
 		(
-			B.LEAP_COST
+			leap_cost()
 			if Punch.jumping(technique)
 			else (
-				B.KICK_COST
+				kick_cost()
 				if kicking
 				else (B.HEAD_COST if Punch.charge(technique) else attack_cost(side))
 			)

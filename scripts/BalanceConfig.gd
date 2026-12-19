@@ -233,6 +233,10 @@ const CPU_REPAIR := 3.
 const MODULE_SWAPS := 2
 const CPU_PER_DOWN := 16.
 const CPU_HEAD_WEAR := 14.
+# Parts on a mixed chassis contribute separately. Entries are percentages,
+# indexed by 2 * primary series + companion series (workshop 0, league 1).
+const HEAT_PERCENT := [80, 90, 110, 120]
+const FAILURE_PERCENT := [70, 90, 110, 130]
 const WORN_SHOCK := .28
 const SUPPORT_SHOCK := .12
 # The manual impact stand still accelerates destruction tests.
