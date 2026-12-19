@@ -21,7 +21,7 @@ func _ready() -> void:
 	for i in B.MAX_ROUNDS + 2:
 		var cells := []
 		for j in columns.size():
-			var cell := label(columns[j], Rect2(10 + j * 112, 41 + i * 32, 111, 30), 14, MUTED)
+			var cell := label(columns[j], Rect2(10 + j * 112, 41 + i * 26, 111, 26), 14, MUTED)
 			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cells.append(cell)
 		lines.append(cells)
@@ -39,8 +39,8 @@ func display(records: Array, names: Array) -> void:
 		teams[i].text = names[i].to_upper()
 	var totals := [[0, 0], [0, 0], [0, 0], [0, 0]]
 	var played := records.size()
-	var height := 145 + played * 32
-	position.y = minf(147., 590. - height)
+	var height := 131 + played * 26
+	position.y = minf(147., 515. - height)
 	size.y = height
 	panel.size = size
 	legend.position.y = height - 37

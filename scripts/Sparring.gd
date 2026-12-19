@@ -6,6 +6,10 @@ const Brain = preload("res://scripts/BoxerAI.gd")
 const Referee = preload("res://scripts/Referee.gd")
 const Phase = Referee.Phase
 const Walk = preload("res://scripts/CornerWalk.gd")
+const Tape = preload("res://scripts/MatchTape.gd")
+const Replay = preload("res://scripts/ReplayPanel.gd")
+var tape := Tape.new()
+var replay := Replay.new()
 var walk: Walk
 var gong: AudioStreamPlayer
 const DEFAULT_NAMES := ["Янтарь", "Рубин"]
@@ -79,6 +83,16 @@ func _ready() -> void:
 	if sounds:
 		sounds.process_mode = Node.PROCESS_MODE_PAUSABLE
 		gong.process_mode = Node.PROCESS_MODE_PAUSABLE
+		sounds.played.connect(record_sound)
+
+
+func record_sound(stream: AudioStreamWAV, db: float, pitch: float) -> void:
+	tape.cue(stream, db, pitch)
+
+
+func ring_bell() -> void:
+	gong.play()
+	tape.cue(gong.stream, gong.volume_db, gong.pitch_scale)
 
 
 func build_ring() -> void:
@@ -141,10 +155,12 @@ func select_build(index: int) -> void:
 
 
 func prepare() -> void:
-	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
+	if replay.visible or judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
 	if match_paused:
 		toggle_pause()
+	replay.clear()
+	tape = Tape.new()
 	judge = Referee.new()
 	judge.round_limit = rounds
 	judge.round_seconds = B.ROUND_LENGTHS[length_index]
@@ -191,6 +207,7 @@ func start_bout(bout_seed: int) -> void:
 		return
 	prepare()
 	match_seed = bout_seed
+	tape.begin(self)
 	start_brains()
 	judge.start()
 
@@ -216,7 +233,7 @@ func start_brains() -> void:
 func start_walk() -> void:
 	walk = Walk.new()
 	if gong:
-		gong.play()
+		ring_bell()
 	keys.hide()
 	for i in 2:
 		brains[i].stop(bots[i])
@@ -224,6 +241,9 @@ func start_walk() -> void:
 
 func show_decision() -> void:
 	scorecard.display(judge.records, names)
+	if tape.recording:
+		tape.finish(judge)
+		replay.offer(tape)
 	if sounds:
 		sounds.announce(judge.winner, names)
 
@@ -256,19 +276,23 @@ func advance_round() -> void:
 		installed[i] = plan.choice if plan.choice in plan.choices() else plan.packed[0]
 	reset_ring(corner.plans)
 	judge.next_round()
+	if tape.recording:
+		tape.bind_round(bots)
 	start_brains()
 	refresh_programs()
 	keys.show()
 
 
 func _exit_tree() -> void:
-	if match_paused or judge.phase == Phase.CORNER:
+	if match_paused or replay.visible or judge.phase == Phase.CORNER:
 		get_tree().paused = false
 
 
 func _physics_process(dt: float) -> void:
-	if match_paused:
+	if match_paused or replay.visible:
 		return
+	if judge.phase != Phase.CORNER:
+		tape.capture(judge)
 	flash = maxf(0, flash - dt)
 	last_time = maxf(0, last_time - dt)
 	if judge.phase in [Phase.READY, Phase.FINISHED]:
@@ -295,6 +319,11 @@ func _physics_process(dt: float) -> void:
 	var left_down: int = judge.knockdowns[0]
 	var right_down: int = judge.knockdowns[1]
 	judge.tick(dt, [rig.upright(), rival.upright()], [has_hands(rig), has_hands(rival)])
+	if judge.knockdowns[0] > left_down or judge.knockdowns[1] > right_down:
+		tape.mark(
+			"Двойной нокдаун" if judge.double_down else "Нокдаун",
+			550. if judge.double_down else 250.
+		)
 	if judge.knockdowns[0] > left_down:
 		rig.register_down()
 	if judge.knockdowns[1] > right_down:
@@ -302,7 +331,7 @@ func _physics_process(dt: float) -> void:
 	if sounds:
 		if previous == Phase.INTRO:
 			if judge.phase == Phase.FIGHT:
-				gong.play()
+				ring_bell()
 			elif ceili(judge.intro) < intro_second:
 				sounds.play(RingAudio.Cue.READY, -10, 1.12)
 		elif previous == Phase.COUNT and floori(judge.elapsed) > count_second:
@@ -371,6 +400,7 @@ func resolve_impacts() -> void:
 		)
 		if hit.zone != &"Torso" and other.hp[hit.zone] == 0:
 			last_hit = "%s  ·  Отрыв  ·  %s" % [names[1 - i], ZONES[hit.zone]]
+		tape.impact(hit, last_hit, hit.zone != &"Torso" and other.hp[hit.zone] == 0)
 		if (
 			other.upright()
 			and (
@@ -497,6 +527,11 @@ func build_controls() -> void:
 	layer.add_child(garage)
 	garage.cancelled.connect(close_garage)
 	garage.applied.connect(apply_garage)
+	var theater := CanvasLayer.new()
+	theater.layer = 3
+	add_child(theater)
+	theater.add_child(replay)
+	replay.setup(self)
 
 
 func open_garage() -> void:
@@ -575,6 +610,27 @@ func toggle_stats() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if replay.visible:
+		replay.handle(event)
+		if event is InputEventKey:
+			get_viewport().set_input_as_handled()
+		return
+	if replay.file.visible:
+		return
+	if judge.phase == Phase.FINISHED and replay.tape and setup_allowed():
+		if event.is_pressed():
+			replay.cancel_auto()
+		if event is InputEventKey and event.pressed and not event.echo:
+			match event.physical_keycode:
+				KEY_F, KEY_L:
+					replay.play(event.physical_keycode == KEY_L)
+					get_viewport().set_input_as_handled()
+					return
+				KEY_M:
+					scorecard.show()
+					replay.pick_file()
+					get_viewport().set_input_as_handled()
+					return
 	if judge.phase in [Phase.CORNER, Phase.RETURNING]:
 		return
 	if (editor and editor.visible) or (garage and garage.visible):
@@ -644,7 +700,10 @@ func switch_camera(step := 1) -> void:
 
 func setup_allowed() -> bool:
 	return (
-		not garage.visible and not editor.visible and judge.phase in [Phase.READY, Phase.FINISHED]
+		not replay.visible
+		and not garage.visible
+		and not editor.visible
+		and judge.phase in [Phase.READY, Phase.FINISHED]
 	)
 
 
@@ -812,7 +871,7 @@ func update_board() -> void:
 
 
 func _process(dt: float) -> void:
-	if judge.phase == Phase.CORNER:
+	if replay.visible or judge.phase == Phase.CORNER:
 		return
 	update_sparks()
 	update_panel(0)

@@ -1,6 +1,8 @@
 extends Node
 
 # Short mono samples, rendered once. Sound must never advance the combat RNG.
+signal played(stream: AudioStreamWAV, db: float, pitch: float)
+
 enum Cue { HIT, STEP, READY, COUNT }
 const RATE := 22050
 const CALLS := ["res://audio/left.ogg", "res://audio/right.ogg", "res://audio/draw.ogg"]
@@ -70,6 +72,7 @@ func play(cue: int, db: float, pitch := 1.0) -> void:
 	var player := players[cue]
 	player.volume_db = db
 	player.pitch_scale = pitch
+	played.emit(player.stream, db, pitch)
 	player.play()
 
 

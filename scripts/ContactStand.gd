@@ -410,6 +410,12 @@ func _process(_dt: float) -> void:
 
 
 func update_sparks() -> void:
+	render_sparks(sparks, flare, impact, impulse, flash)
+
+
+static func render_sparks(
+	sparks: Array[MeshInstance3D], flare: OmniLight3D, impact: Vector3, impulse: float, flash: float
+) -> void:
 	var power := smoothstep(8., 50., impulse)
 	flare.light_energy = (2.5 + 3. * power) * smoothstep(.32, .45, flash)
 	for i in sparks.size():
