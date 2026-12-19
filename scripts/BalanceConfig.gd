@@ -209,6 +209,17 @@ const KICK_DRAW := .26
 const KICK_EXTEND := .19
 const KICK_RETURN := .49
 const HEAD_SHOCK := 37.
+# Secondary impacts. Normal speed (m/s), impulse (N s), HP per joule, seconds.
+const CRASH_SPEED := 2.0
+const BOOT_LANDING_SPEED := 4.8
+const CRASH_IMPULSE := 12.
+const CRASH_WEAR := .085
+const CRASH_MAX := 16.
+const CRASH_HEAD_WEAR := 3.
+const PAD_WEAR := .60
+const ROPE_WEAR := .42
+const CRASH_REARM := .20
+const CRASH_FOLLOW := .12
 const BODY_SHOCK := 66.
 # The inner rectangle is the AI's footwork margin. Impacts happen at the
 # actual rails, never at the tactical boundary.

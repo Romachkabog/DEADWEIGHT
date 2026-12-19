@@ -12,6 +12,7 @@ const FRAME_COLOR := Color("#243445")
 @onready var rival: Rig = $Opponent
 var zone := &""
 var impulse := 0.0
+var effect_impulse := 0.0
 var damage := 0
 var recoil_damage := 0
 var blocked := false
@@ -105,13 +106,19 @@ func read_glove() -> void:
 
 
 func show_hit(hit: Hit) -> void:
-	if sounds:
-		sounds.impact(hit.impulse, hit.blocked)
+	play_impact(hit)
 	zone = hit.zone
 	impulse = hit.impulse
 	damage = hit.damage
 	recoil_damage = hit.recoil_damage
 	blocked = hit.blocked
+
+
+# Scenery can produce a new flash without changing the last strike.
+func play_impact(hit: Hit) -> void:
+	if sounds:
+		sounds.impact(hit.impulse, hit.blocked)
+	effect_impulse = hit.impulse
 	impact = hit.impact
 	flash = 0.45
 	flare.global_position = impact + Vector3(0, 0, .24)
@@ -421,7 +428,7 @@ func _process(_dt: float) -> void:
 
 
 func update_sparks() -> void:
-	render_sparks(sparks, flare, impact, impulse, flash)
+	render_sparks(sparks, flare, impact, effect_impulse, flash)
 
 
 static func render_sparks(

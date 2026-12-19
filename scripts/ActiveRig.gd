@@ -192,6 +192,7 @@ func body(id: String, kg: float, pos: Vector3, size: Vector3) -> RigidBody3D:
 	part.linear_damp = B.LINEAR_DAMP
 	part.angular_damp = B.ANGULAR_DAMP
 	if kit:
+		part.max_contacts_reported = 16
 		part.angular_damp = B.FIGHT_ANGULAR_DAMP
 		part.inertia *= 0.76 if id.begins_with("Arm") or id.begins_with("Fore") else 1.15
 	part.collision_layer = RED_LAYER if opponent else GOLD_LAYER
@@ -472,7 +473,6 @@ func build_arm(side: String, sign_z: float) -> void:
 	var elbow := shoulder + down(targets["Arm" + side], length)
 	var arm := body("Arm" + side, upper_mass, (shoulder + elbow) / 2, Vector3(width, length, width))
 	if kit:
-		arm.max_contacts_reported = 16
 		var pad := CollisionShape3D.new()
 		pad.name = "Shoulder"
 		pad.shape = SphereShape3D.new()
@@ -545,7 +545,6 @@ func build_side(side: String, sign_z: float) -> void:
 		"Shin" + side, leg_mass * 0.32, (knee + ankle) / 2, Vector3(depth * 0.8, B.SEGMENT, depth)
 	)
 	if kit:
-		thigh.max_contacts_reported = 16
 		var knee_guard := CollisionShape3D.new()
 		knee_guard.name = "Knee"
 		knee_guard.shape = SphereShape3D.new()
@@ -694,7 +693,6 @@ func reset(use_heavy: bool, carried_hp: Dictionary = {}, design: Kit = null) -> 
 		Vector3(.291, .28, .296) if kit else Vector3(.4, .32, .44)
 	)
 	if kit:
-		head.max_contacts_reported = 16
 		head.continuous_cd = true
 	shell.chassis(pelvis, torso, head)
 	waist = ball_drive(

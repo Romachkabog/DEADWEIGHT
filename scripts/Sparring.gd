@@ -9,6 +9,8 @@ const Walk = preload("res://scripts/CornerWalk.gd")
 const Tape = preload("res://scripts/MatchTape.gd")
 const Replay = preload("res://scripts/ReplayPanel.gd")
 var tape := Tape.new()
+const Collision = preload("res://scripts/CollisionDamage.gd")
+var collisions := Collision.new()
 var replay := Replay.new()
 var walk: Walk
 var gong: AudioStreamPlayer
@@ -184,6 +186,7 @@ func prepare() -> void:
 
 func reset_ring(plans: Array = []) -> void:
 	walk = null
+	collisions = Collision.new()
 	ring_physics.reset()
 	ring_view.display({})
 	if sounds:
@@ -317,7 +320,11 @@ func _physics_process(dt: float) -> void:
 	if judge.phase == Phase.FIGHT:
 		for bot in bots:
 			bot.passive_tick(dt)
-		resolve_impacts()
+		resolve_impacts(dt)
+	elif judge.phase == Phase.COUNT:
+		resolve_crashes(collisions.sample(bots, ring_physics, dt, false))
+	elif judge.phase == Phase.INTRO:
+		collisions.snapshot(bots, ring_physics)
 	var previous := judge.phase
 	var intro_second := ceili(judge.intro)
 	var count_second := floori(judge.elapsed)
@@ -379,13 +386,14 @@ func has_hands(bot: Rig) -> bool:
 	return bot.hp.ArmR + bot.hp.ArmL > 0
 
 
-func resolve_impacts() -> void:
+func resolve_impacts(dt := 1. / 120.) -> void:
 	var hits: Array[Hit] = [null, null]
 	for i in 2:
 		if bots[i].can_hit() and bots[1 - i].upright():
 			var hit := Hit.new()
 			if hit.sample(bots[i], bots[1 - i]):
 				hits[i] = hit
+	var crashes := collisions.sample(bots, ring_physics, dt, hits[0] != null or hits[1] != null)
 	for i in 2:
 		var hit := hits[i]
 		if not hit:
@@ -417,6 +425,30 @@ func resolve_impacts() -> void:
 			)
 		):
 			other.knock_down()
+	resolve_crashes(crashes)
+
+
+func resolve_crashes(crashes: Array) -> void:
+	var strongest := 0
+	for i in 2:
+		for hit: Collision.Crash in crashes[i].values():
+			Collision.apply(bots[i], hit)
+			if not hit.damage:
+				continue
+			var lost: bool = hit.zone != &"Torso" and bots[i].hp[hit.zone] == 0
+			var title := (
+				"%s · %s · %s −%d"
+				% [names[i], Collision.LABEL[hit.surface], ZONES[hit.zone], hit.damage]
+			)
+			if lost:
+				title = "%s · Отрыв · %s" % [names[i], ZONES[hit.zone]]
+			tape.impact(hit, title, lost)
+			if hit.damage > strongest:
+				strongest = hit.damage
+				last_hit = title
+				last_time = 1.2
+				kick_direction = 0.
+				play_impact(hit)
 
 
 func build_controls() -> void:
@@ -904,6 +936,6 @@ func _process(dt: float) -> void:
 			return
 	# A single damped camera kick tied to contact, independent of simulation speed.
 	var age := .45 - flash
-	var kick := smoothstep(9., 53., impulse) * (1. - smoothstep(.015, .18, age))
+	var kick := smoothstep(9., 53., effect_impulse) * (1. - smoothstep(.015, .18, age))
 	camera.h_offset = kick * .046 * kick_direction * cos(32. * age)
 	camera.v_offset = kick * .028 * sin(36. * age)
