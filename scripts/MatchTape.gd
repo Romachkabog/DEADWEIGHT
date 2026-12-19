@@ -19,6 +19,9 @@ const PARTS := [
 ]
 const WIDTH := 26
 const Phase = preload("res://scripts/Referee.gd").Phase
+const Hardware = preload("res://scripts/RingPhysics.gd")
+var hardware: Hardware
+var ring_frames: Array[Dictionary] = []
 var tracks: Array[Node] = []
 var positions := PackedVector3Array()
 var rotations := PackedVector4Array()
@@ -42,6 +45,7 @@ var winner := -1
 func begin(stage) -> void:
 	names = stage.names.duplicate()
 	dock = stage.dock.visible
+	hardware = stage.ring_physics
 	for bot in stage.bots:
 		kits.append(bot.kit.copy())
 	recording = true
@@ -68,6 +72,7 @@ func capture(judge, final := false) -> void:
 	ticks += 1
 	if ticks % 2 == 0 and not final:
 		return
+	ring_frames.append(hardware.snapshot() if hardware else {})
 	for bone in tracks:
 		if bone:
 			var pose: Transform3D = bone.global_transform
@@ -114,6 +119,7 @@ func impact(hit, title: String, severed: bool) -> void:
 func finish(judge) -> void:
 	capture(judge, true)
 	recording = false
+	hardware = null
 	tracks.clear()
 	verdict = judge.verdict
 	winner = judge.winner

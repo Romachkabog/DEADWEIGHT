@@ -56,12 +56,26 @@ func report(group: String) -> Dictionary:
 	return means
 
 
-func contact(foot: RigidBody3D) -> void:
-	var point := foot.global_position.slide(Vector3.UP)
-	var down := foot.global_position.y < .075 and foot.get_contact_count() > 0
+func contact(foot: RigidBody3D, measuring := true) -> void:
+	track(foot, foot.global_position, foot.get_contact_count() > 0, measuring)
+
+
+func track(foot: RigidBody3D, at: Vector3, touching: bool, measuring: bool) -> void:
+	var point := at.slide(Vector3.UP)
+	var down := at.y < .075 and touching
 	if not feet.has(foot):
+		if not down:
+			return
 		feet[foot] = {"down": false, "last": point, "off": point, "ticks": 0}
 	var state: Dictionary = feet[foot]
+	if not measuring:
+		# Preserve the last actual support, even during an attack or a slip.
+		# Resuming in mid-air must not move the start of the step to that point.
+		if down:
+			state.off = point
+		state.down = false
+		state.ticks = 0
+		return
 	if down:
 		if state.down:
 			note("slide_cm_s", point.distance_to(state.last) * hz * 100.)
@@ -71,10 +85,25 @@ func contact(foot: RigidBody3D) -> void:
 			note("short_pct", 100. if distance < .105 else 0.)
 		state.off = point
 		state.ticks = 0
-	elif foot.global_position.y > .08:
+	elif at.y > .08:
 		state.ticks += 1
 	state.last = point
 	state.down = down
+
+
+func check_landing() -> void:
+	var foot := RigidBody3D.new()
+	track(foot, Vector3.ZERO, true, true)
+	# A 30 cm stride interrupted by a punch, then a genuine 5 cm shuffle.
+	track(foot, Vector3(.2, .14, 0), false, false)
+	for x in [.30, .35]:
+		for tick in 6:
+			track(foot, Vector3(x - .04, .11, 0), false, true)
+		track(foot, Vector3(x, 0, 0), true, true)
+	check(samples.get("short_pct", []) == [0., 100.], "Incorrect stride after mid-air cut")
+	samples.clear()
+	feet.clear()
+	foot.free()
 
 
 func sample(bot, other = null) -> void:
@@ -150,8 +179,8 @@ func bouts() -> void:
 				if dodging:
 					dodges += 1
 				if bot.attacking or bot.stagger > 0 or dodging:
-					feet.erase(bot.forward_foot)
-					feet.erase(bot.rear_foot)
+					contact(bot.forward_foot, false)
+					contact(bot.rear_foot, false)
 					continue
 				sample(bot, ring.bots[1 - side])
 			ticks += 1
@@ -172,6 +201,7 @@ func run() -> void:
 	ring.save_path = "user://motion_%d.json" % Time.get_ticks_usec()
 	root.add_child(ring)
 	check(hz == 120, "Motion checks require the project tick rate")
+	check_landing()
 	await paths()
 	await bouts()
 	quit(1 if failed else 0)

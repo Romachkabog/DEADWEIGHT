@@ -58,6 +58,8 @@ var match_paused := false
 var hud: CanvasLayer
 var pause_button: Button
 var camera_button: Button
+var ring_physics := preload("res://scripts/RingPhysics.gd").new()
+var ring_view := preload("res://scripts/RingView.gd").new()
 var dock := preload("res://scripts/DockArena.gd").new()
 var original: Array[MeshInstance3D] = []
 var venue_button: Button
@@ -97,8 +99,7 @@ func ring_bell() -> void:
 
 func build_ring() -> void:
 	var first := get_child_count()
-	super()
-	# Keep the physical backstop even when the lens is behind it.
+	build_workshop()
 	for i in range(first, get_child_count()):
 		var part := get_child(i)
 		if part is MeshInstance3D:
@@ -106,6 +107,8 @@ func build_ring() -> void:
 			if part.position.z < -2.15:
 				backdrop.append(part)
 	add_child(dock)
+	add_child(ring_physics)
+	add_child(ring_view)
 	for part in original:
 		part.hide()
 
@@ -122,8 +125,8 @@ func change_venue() -> void:
 
 
 func show_background() -> void:
+	ring_view.sightline(camera.position)
 	if dock.visible:
-		dock.sightline(camera.position)
 		return
 	var show_rear := camera.position.z > -2.06
 	if show_rear != rear_visible:
@@ -181,6 +184,8 @@ func prepare() -> void:
 
 func reset_ring(plans: Array = []) -> void:
 	walk = null
+	ring_physics.reset()
+	ring_view.display({})
 	if sounds:
 		sounds.reset()
 		gong.stop()
@@ -888,6 +893,7 @@ func _process(dt: float) -> void:
 		judge.phase == Phase.COUNT,
 		judge.phase == Phase.RETURNING
 	)
+	ring_view.display(ring_physics.snapshot())
 	show_background()
 	if match_paused:
 		round_label.text = "Ⅱ    ПАУЗА    /    РАУНД %d" % judge.round_number

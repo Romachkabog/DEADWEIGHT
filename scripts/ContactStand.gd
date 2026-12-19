@@ -174,6 +174,11 @@ func solid_block(size: Vector3, pos: Vector3, tint: Color) -> void:
 
 
 func build_ring() -> void:
+	build_workshop()
+	build_test_backstop()
+
+
+func build_workshop() -> void:
 	block(Vector3(9, .2, 6.8), Vector3(0, -.101, 0), Color("#233144"))
 	for side in [-1, 1]:
 		var color := RED if side == 1 else GOLD
@@ -192,16 +197,6 @@ func build_ring() -> void:
 				Vector3(side * (.86 + i * 1.23), 2.05, -4),
 				Color("#47718c")
 			)
-		for i in 3:
-			solid_block(Vector3(.43, .025, .44), Vector3(side * 2.78, .6 + i * .39, -2.36), INK)
-		solid_block(Vector3(.34, 1.9, .35), Vector3(side * 2.78, .93, -2.36), INK)
-		solid_block(Vector3(.4, 1.35, .4), Vector3(side * 2.78, 1.05, -2.36), color.darkened(.42))
-	for i in 4:
-		solid_block(
-			Vector3(5.58, .037, .04),
-			Vector3(0, .37 + .39 * i, -2.36),
-			Color("#36404d") if i % 2 else FRAME_COLOR
-		)
 	for i in 10:
 		block(Vector3(12, .16, .12), Vector3(0, .18 * i, -4.2), Color("#0c131d"))
 	for level in [.75, 1.83, 2.52]:
@@ -220,6 +215,22 @@ func build_ring() -> void:
 	paint.albedo_color = Color("#495566")
 	ring.material_override = paint
 	add_child(ring)
+
+
+# Static target for the isolated debris fixture only.
+func build_test_backstop() -> void:
+	for side in [-1, 1]:
+		var color := RED if side == 1 else GOLD
+		for i in 3:
+			solid_block(Vector3(.43, .025, .44), Vector3(side * 2.78, .6 + i * .39, -2.36), INK)
+		solid_block(Vector3(.34, 1.9, .35), Vector3(side * 2.78, .93, -2.36), INK)
+		solid_block(Vector3(.4, 1.35, .4), Vector3(side * 2.78, 1.05, -2.36), color.darkened(.42))
+	for i in 4:
+		solid_block(
+			Vector3(5.58, .037, .04),
+			Vector3(0, .37 + .39 * i, -2.36),
+			Color("#36404d") if i % 2 else FRAME_COLOR
+		)
 
 
 func panel_at(layer: CanvasLayer, pos: Vector2, width: float) -> VBoxContainer:

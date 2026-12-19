@@ -1,6 +1,6 @@
 extends Node3D
 
-# All geometry is visual. The original ring keeps its colliders and referee bounds.
+# Arena scenery only. Both venues share the same ring hardware.
 const STEEL := Color("#283649")
 const DARK := Color("#101925")
 const INK := Color("#111e2b")
@@ -8,10 +8,7 @@ const TEAL := Color("#55d7df")
 const AMBER := Color("#ffa332")
 const CORAL := Color("#fb5352")
 const PAPER := Color("#9cb8c4")
-const HALF := Vector2(2.78, 2.36)
 var batches := {}
-var rails: Array[Node3D] = []
-var posts: Array[Node3D] = []
 
 
 func part(
@@ -87,30 +84,8 @@ func _ready() -> void:
 		part(self, Vector3(6.42, .052, .018), Vector3(0, -.1, side * 2.78), TEAL, 0, true)
 		for i in 12:
 			part(self, Vector3(.10, .004, .29), Vector3(side * 3., 0, (i - 5.5) * .38), AMBER, .5)
-		for z in [-1, 1]:
-			var post := group()
-			posts.append(post)
-			post.position = Vector3(side * HALF.x, 0, z * HALF.y)
-			part(post, Vector3(.32, 1.9, .32), Vector3.UP * .94, INK)
-			part(post, Vector3(.39, 1.32, .39), Vector3.UP * 1.04, team.darkened(.27))
-			for height in [.42, 1.64, 1.85]:
-				part(post, Vector3(.4, .048, .4), Vector3.UP * height, team, 0, true)
 	for i in 4:
 		var angle := i * PI * .5
-		var rim := group()
-		rails.append(rim)
-		rim.rotation.y = angle
-		rim.position = Vector3.BACK.rotated(Vector3.UP, angle) * (HALF.y if i % 2 == 0 else HALF.x)
-		var width := 2. * (HALF.x if i % 2 == 0 else HALF.y)
-		for j in 4:
-			part(
-				rim,
-				Vector3(width, .037, .04),
-				Vector3.UP * (.37 + .39 * j),
-				PAPER if j % 2 else INK
-			)
-		for x in [-1, 1]:
-			part(rim, Vector3(.065, 1.27, .06), Vector3(x * width * .29, .95, 0), STEEL)
 		var wall := group()
 		wall.rotation.y = angle
 		var accent := AMBER if i % 2 else TEAL
@@ -145,13 +120,3 @@ func _ready() -> void:
 					true
 				)
 	assemble()
-
-
-func sightline(eye: Vector3) -> void:
-	for rail in rails:
-		rail.visible = eye.dot(rail.position.normalized()) < rail.position.length() - .19
-	for post in posts:
-		post.visible = (
-			eye.x * signf(post.position.x) < HALF.x - .30
-			and eye.z * signf(post.position.z) < HALF.y - .30
-		)

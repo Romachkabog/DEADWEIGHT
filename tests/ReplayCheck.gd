@@ -95,13 +95,21 @@ func run() -> void:
 	key(KEY_SPACE)
 	check(paused and r.stopped and r.clip < 0, "Pause full replay")
 	var edge := tape.rounds[1]
+	# Give the last frame a known compression to check subframes and cuts.
+	var pad_key: int = r.view.ring_view.rest.size()
+	var pad: Node3D = r.view.ring_view.cushions[0]
+	tape.ring_frames[edge - 1][pad_key] = Vector3.LEFT * .08
+	r.seek(edge - 1.5)
+	check(is_equal_approx(pad.position.x, -.04), "Missing pad interpolation during slow motion")
 	r.seek(edge - .5)
+	check(is_equal_approx(pad.position.x, -.08), "Interpolated ring across rounds")
 	check(r.view.parts[3].visible, "Detached arm lost")
 	check(
 		r.view.parts[0].position == tape.positions[(edge - 1) * Tape.WIDTH],
 		"Interpolated across rounds"
 	)
 	r.seek(edge)
+	check(is_zero_approx(pad.position.x), "Corner pad did not reset after cut")
 	check(not r.view.parts[3].visible, "Missing arm returned")
 	var pose: Transform3D = s.rig.pelvis.global_transform
 	key(KEY_TAB)

@@ -10,6 +10,7 @@ var parts: Array[Node3D] = []
 var camera := Camera3D.new()
 var lens := Lens.new()
 var dock: Dock
+var ring_view := preload("res://scripts/RingView.gd").new()
 var rear: Array[Node3D] = []
 var spark_nodes: Array[MeshInstance3D] = []
 var light: OmniLight3D
@@ -30,6 +31,7 @@ func build(stage, record: Tape) -> void:
 	render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	camera.environment = stage.camera.environment
 	add_child(camera)
+	add_child(ring_view)
 	for child in stage.get_children():
 		if child is DirectionalLight3D:
 			add_child(child.duplicate(0))
@@ -118,9 +120,12 @@ func draw_frame(frame: float, dt: float, cut := false, hold := false) -> void:
 		lens.angle = atan2(a.z - b.z, b.x - a.x)
 		lens.zoom = clampf(.86 + a.distance_to(b) * .1, 1., 1.55)
 	lens.frame(camera, a, b, dt, hold, true, count > 0, count == -1)
-	if dock:
-		dock.sightline(camera.position)
-	else:
+	var sample := int(frame)
+	var next := mini(sample + 1, tape.board.size() - 1)
+	var blend := frame - sample if tape.board[next].x == info.x else 0.
+	ring_view.display(tape.ring_frames[sample], tape.ring_frames[next], blend)
+	ring_view.sightline(camera.position)
+	if not dock:
 		for mesh in rear:
 			mesh.visible = camera.position.z > -2.06
 	clock.text = "РАУНД %d    %02d:%02d" % [int(info.x) + 1, int(info.y) / 60, int(info.y) % 60]

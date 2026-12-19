@@ -195,7 +195,9 @@ func body(id: String, kg: float, pos: Vector3, size: Vector3) -> RigidBody3D:
 		part.angular_damp = B.FIGHT_ANGULAR_DAMP
 		part.inertia *= 0.76 if id.begins_with("Arm") or id.begins_with("Fore") else 1.15
 	part.collision_layer = RED_LAYER if opponent else GOLD_LAYER
-	part.collision_mask = FLOOR_LAYER | DEBRIS_LAYER | (GOLD_LAYER if opponent else RED_LAYER)
+	part.collision_mask = (
+		FLOOR_LAYER | B.RAIL_LAYER | DEBRIS_LAYER | (GOLD_LAYER if opponent else RED_LAYER)
+	)
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
 	shape.shape.size = size
@@ -259,6 +261,19 @@ func servo(joint: Generic6DOFJoint3D, relative: Basis, target: Basis, gain: floa
 	joint.set("angular_motor_x/target_velocity", command.x)
 	joint.set("angular_motor_y/target_velocity", command.y)
 	joint.set("angular_motor_z/target_velocity", command.z)
+
+
+# Once the soles are taking the load, fold a shoulder near the ropes
+# across the chest so the elbow won't hook between two rows on the way up.
+func rope_tuck(side: String) -> float:
+	if not kit or phase != Phase.RISING or standing_up <= .12:
+		return 0.
+	var at := (
+		torso.global_position
+		+ torso.global_basis.z * kit.shoulder_span() * (1 if side == "R" else -1)
+	)
+	var room := minf(B.POST_OFFSET.x - absf(at.x), B.POST_OFFSET.y - absf(at.z))
+	return (1. - smoothstep(.18, .48, room)) * smoothstep(.12, .75, standing_up)
 
 
 func drive_waist(reach: float) -> void:
@@ -329,7 +344,7 @@ func drive_waist(reach: float) -> void:
 			for axis in ["x", "y", "z"]:
 				shoulders[side].set("angular_motor_%s/enabled" % axis, false)
 			continue
-		var across := (1 if side == "R" else -1) * 0.59 if guarding else 0.0
+		var across := (1 if side == "R" else -1) * (.59 if guarding else 1.1 * rope_tuck(side))
 		var goal := Basis.from_euler(Vector3(0, across, targets["Arm" + side] - targets["Torso"]))
 		if phase == Phase.RISING and rebrace.x > 0.:
 			goal *= Basis(Vector3.RIGHT, rebrace.x * (-1 if side == "R" else 1))
@@ -969,7 +984,7 @@ func detach(zone: StringName) -> void:
 		var part: RigidBody3D = get_node(NodePath(link))
 		bodies.erase(part)
 		part.collision_layer = DEBRIS_LAYER
-		part.collision_mask = FLOOR_LAYER | GOLD_LAYER | RED_LAYER | DEBRIS_LAYER
+		part.collision_mask = FLOOR_LAYER | B.RAIL_LAYER | GOLD_LAYER | RED_LAYER | DEBRIS_LAYER
 		part.continuous_cd = true
 		part.can_sleep = true
 
@@ -1176,16 +1191,6 @@ func stabilize() -> void:
 	# The simulated reaction wheel supplies bounded torque, including during righting.
 	var torque := (tilt * B.GYRO_GAIN - spin * B.GYRO_DAMP).limit_length(B.GYRO_LIMIT)
 	if dueling and upright():
-		# The ropes resist outward drift over a long exchange.
-		var at := pelvis.global_position
-		var point := Vector2(at.x, at.z)
-		var offset := point - point.clamp(-B.RING_HALF_SIZE, B.RING_HALF_SIZE)
-		if not offset.is_zero_approx():
-			var outward := offset.normalized()
-			var speed := pelvis.linear_velocity
-			var rate := maxf(0, Vector2(speed.x, speed.z).dot(outward))
-			var resistance := (offset * 38.0 + outward * rate * 6.0).limit_length(10.0)
-			pelvis.apply_central_force(-Vector3(resistance.x, 0, resistance.y) * total_mass)
 		# Keep the hips over the stance instead of trailing both boots.
 		tilt -= pelvis.global_basis.z * .081 * walk_load
 		torque = (
@@ -1551,6 +1556,10 @@ func aim(reach: float) -> void:
 			)
 			targets["Arm" + side] = lerpf(targets["Arm" + side], .86, prone)
 			targets["Fore" + side] = lerpf(targets["Fore" + side], 1.65, prone)
+		if phase == Phase.RISING:
+			var fold := rope_tuck(side)
+			targets["Arm" + side] = lerpf(targets["Arm" + side], .94, fold)
+			targets["Fore" + side] = lerpf(targets["Fore" + side], 2.96, fold)
 		# Unstagger the boxing stance so the boots can pass one another.
 		var stance := B.BOXING_STANCE * (1. - relaxed) if kit and upright() else B.STANCE
 		var x := stance + advance if front else -stance
